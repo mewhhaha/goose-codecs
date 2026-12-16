@@ -1,6 +1,7 @@
 // Independent Node host for the direct memory64 Wasm test driver.
 // Check exact parity with wtime's ELF before decoding individual frames.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import * as z from "node:zlib";
@@ -8,7 +9,12 @@ import { performance } from "node:perf_hooks";
 
 assert.equal(process.versions.node, "24.22.3");
 console.log("oracles", process.versions.zlib, process.versions.brotli, process.versions.zstd);
-const module = new WebAssembly.Module(readFileSync("build/frames.wasm"));
+const driver = readFileSync("build/frames.wasm");
+const module = new WebAssembly.Module(driver);
+const dd = execFileSync("curl", ["-fsSL", "--retry", "3",
+  "https://raw.githubusercontent.com/mewhhaha/dd/ca6dff2f2a5a09cafd2ce8e27f53ab5fccdcbeae/src/dd_web_runtime.js"]);
+assert.equal(createHash("sha256").update(dd).digest("hex"),
+  "eb6e369e5b73d9e754cc7b4d18286fc509d4754803ae15f0dfa7b4299f9a2eb5");
 
 function wasm(input) {
   const output = [];
@@ -81,7 +87,7 @@ for (const [mode, kind, reference, decode] of formats) {
   assert.deepEqual(wasm(input), native);
   const options = kind === 1 ? {params: {[z.constants.BROTLI_PARAM_QUALITY]: 3,
     [z.constants.BROTLI_PARAM_LGWIN]: 20}} : {level: 2};
-  for (const [label, fixture] of [["json", text], ["noise", noise]]) {
+  for (const [label, fixture] of [["json", text], ["noise", noise], ["dd-js", dd], ["wasm", driver]]) {
     const goose = measure(data => execFileSync("build/encode.elf", [mode],
       {input: data, maxBuffer: 8 << 20, timeout: 30000}), fixture, decode);
     const stock = measure(data => reference(data, options), fixture, decode);

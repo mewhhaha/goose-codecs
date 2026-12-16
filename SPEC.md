@@ -132,3 +132,19 @@ periods and incompressible bytes with randomly placed sync points. The
 decoder must expose the exact prefix at every flush and EOF only at finish.
 The seed is reported on failure. These finite schedules complement the
 explicit edge cases and do not claim exhaustive coverage.
+
+### C12. Consumer payload baselines
+
+The same `node tests/reference.mjs` command now includes the SHA-256-checked
+109,657-byte DD web runtime from ca6dff2 and the current build's direct Wasm
+driver. It decodes every measured output before reporting. Ratios and rates
+below use one optimized run on the baseline host. For these short inputs
+process launch and pipe overhead are substantial. Compare delivered bytes
+and end-to-end rates, not isolated encoder speeds.
+
+| Format | DD JS ratio Goose / stock | DD JS MiB/s Goose / stock | Driver Wasm ratio Goose / stock | Driver MiB/s Goose / stock |
+| --- | --- | --- | --- | --- |
+| gzip | .289 / .285 | 18.2 / 113 | .353 / .353 | 20.8 / 105 |
+| raw | .289 / .284 | 20.8 / 116 | .353 / .353 | 20.5 / 103 |
+| zlib | .289 / .285 | 22.9 / 115 | .353 / .353 | 24.8 / 104 |
+| br | .263 / .268 | 17.7 / 107 | .360 / .321 | 20.9 / 118 |

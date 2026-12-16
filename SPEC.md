@@ -16,7 +16,7 @@ particular stock encoder is unnecessary.
 | C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
 | C8 | Direct Wasm and native x64 execution | `audit.py` traces a fresh build and checks ELF program headers. `reference.mjs` requires identical driver replies from V8 memory64 and wtime AOT. |
 
-Decoding is covered by C14 and C16. No whole-system parity, throughput guarantee or
+Decoding is covered by C14, C16 and C17. No whole-system parity, throughput guarantee or
 support for another native architecture is claimed. Stock tools and test
 decoders may use C. None is a library or executable dependency of the shipped
 encoders.
@@ -39,6 +39,7 @@ for opt in -O0 -O2; do
     .venv/bin/python tests/test_stream.py
     .venv/bin/python tests/test_decode.py
     .venv/bin/python tests/test_brotli.py
+    .venv/bin/python tests/test_zstd.py
     .venv/bin/python tests/audit.py
     .venv/bin/python tests/live.py
     node tests/reference.mjs
@@ -155,8 +156,8 @@ and end-to-end rates, not isolated encoder speeds.
 ### C5. Zstandard profile
 
 The encoder uses a 128 KiB window and block limit, raw or Huffman literals,
-FSE sequences and a low-32-bit XXH64 trailer. No dictionary, pledged size,
-multithreading or decoding. Levels 2 and 3 share the double-fast matcher.
+FSE sequences and a low-32-bit XXH64 trailer. No dictionary, pledged size or
+multithreading. Levels 2 and 3 share the double-fast matcher.
 The sliding window is necessary to compress related DD response chunks.
 Independent raw blocks would lose that history. The test repeats 32 KiB of
 noise across a flush and requires a compressed second block below 64 bytes.
@@ -218,8 +219,7 @@ Adler-32 when applicable. All output is provisional until successful finish.
   audited build took 0.716 seconds.
 
 See C15 for the HTTPS worker over TLS, including metadata removal on
-success only. C16 covers Brotli including a WOFF2 payload. Zstandard decoding
-remains open. No browser integration is claimed.
+success only. C16 covers Brotli including a WOFF2 payload. C17 covers Zstandard decoding. No browser integration is claimed.
 
 ### C15. Private HTTPS worker gate
 
@@ -284,3 +284,30 @@ dictionary expansion by one word. Account separately for caller buffers.
   locally in -O2. Require under 24 MiB for this fixture. On DD JavaScript,
   `tests/reference.mjs` measured 18.3 MiB/s through the pipe versus 323.2
   in-process stock. Rates vary by machine.
+
+### C17. Bounded RFC 8878 decoding
+
+Support a single standard Zstandard frame, including optional content size
+and low-32 XXH64, raw, RLE and compressed blocks, one or four Huffman
+streams, new and repeated entropy tables and cross-block matches. Reject
+dictionary-ID fields, skippable and concatenated frames, and windows above
+8 MiB (including single-segment content sizes above that limit). An absent
+dictionary ID cannot identify a raw external dictionary. Require independently
+framed input without external history. C14 consumption and cancellation apply.
+
+* Retain at most the declared history and 128 KiB each of compressed block,
+  regenerated literals and ready output, plus fixed tables, allocation
+  overhead and caller buffers. Release output before reading another block.
+  The input and output budgets are per frame. A block may be reconstructed
+  in scratch space before its output budget check. No excess bytes are returned.
+* `tests/test_zstd.py` requires python-zstandard 0.25.0 with Zstd 1.5.7,
+  encoder levels -5 through 19 sampled at eight points, one-byte input and
+  output, independently assembled blocks, checksum, corruption, every
+  truncation of a short frame, budgets, cancellation and a 32 MiB live
+  sync-flush trace. Require each prefix before sending the next and peak
+  RSS below 24 MiB. Live -O2 measured 2,940 KiB on this fixture.
+* `tests/reference.mjs` measures stock to Goose decoding. Local -O2 medians
+  were 93.8 MiB/s on JSON, 208.8 on noise, 27.5 on DD JavaScript and 47.2
+  on Wasm. Stock in-process rates were 852.6, 707.6, 534.9 and 654.8
+  respectively. Pipe and process costs apply to Goose. The audited cold
+  three-program build took 0.919 s. No C17 consumer integration is claimed.

@@ -58,3 +58,12 @@ data blobs against that Git object. Add `--write` to regenerate them from
 c/common/dictionary.bin, context.c and transform.c/h. No foreign decoder code
 or compiler is needed to use the blobs. Inter is downloaded by the test
 only and is not redistributed.
+
+## Zstandard decoder
+
+The RFC 8878 decoder uses the existing encoder's standard code tables and
+XXH64 implementation. The entropy decoding algorithms were developed with
+reference to [Go internal/zstd](https://github.com/golang/go/tree/6e676ab2b809d46623acb5988248d95d1eb7939c/src/internal/zstd),
+especially fse.go and huff.go. See [Go's BSD license](licenses/go-zstd-BSD).
+The Goose implementation uses bounded independent block buffers, explicit
+bit positions and resumable frame state. No Go compiler or runtime is used.

@@ -95,7 +95,7 @@ for (const [mode, kind, reference, decode] of formats) {
       {input: data, maxBuffer: 8 << 20, timeout: 30000}), fixture, decode);
     const stock = measure(data => reference(data, options), fixture, decode);
     console.log(mode, label, {goose, stock});
-    if (["gzip", "zlib", "raw", "br"].includes(mode)) {
+    {
       const wire = reference(fixture, options);
       const speed = fn => {
         const times = [];

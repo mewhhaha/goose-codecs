@@ -25,6 +25,7 @@ jobs:
       - run: .venv/bin/python tests/test_stream.py
       - run: .venv/bin/python tests/test_decode.py
       - run: .venv/bin/python tests/test_brotli.py
+      - run: .venv/bin/python tests/test_zstd.py
       - run: .venv/bin/python tests/audit.py
       - run: .venv/bin/python tests/live.py
       - run: node tests/reference.mjs

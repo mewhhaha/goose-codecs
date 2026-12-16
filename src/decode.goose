@@ -4,13 +4,15 @@ import codecs.stream;
 import codecs.decode;
 import codecs.br.reader;
 import codecs.br_decode;
+import codecs.zs_read;
+import codecs.zr.blocks;
 
 // Exit codes are positive magnitudes of decoder errors. Command-line
 // parameters allow callers to bound wire bytes and plaintext independently.
 fn main() {
     let argv = args();
     if argv.len < 4 || argv.len > 7 {
-        write_stderr("decode.elf gzip|raw|zlib|br max_input max_output [read_size [write_size [cancel_after]]]\n");
+        write_stderr("decode.elf gzip|raw|zlib|br|zstd max_input max_output [read_size [write_size [cancel_after]]]\n");
         exit(9);
     }
     let kind = if argv[1] == "gzip" { codecs::GZIP } else if argv[1] == "raw" { codecs::RAW }
@@ -24,6 +26,11 @@ fn main() {
     let chunk = options[2];
     let room = options[3];
     if chunk < 1 || chunk > 32768 || room < 1 || room > 32768 { exit(9); }
+    if argv[1] == "zstd" {
+        var zs = zsread::Reader { wire_left: options[0], room: options[1], .. };
+        run(zs,chunk,room,options[4]);
+        return;
+    }
     if argv[1] == "br" {
         var br = brread::Reader { wire_left: options[0], room: options[1], .. };
         run(br,chunk,room,options[4]);

@@ -1,7 +1,7 @@
 # goose-codecs
 
 See [the format contract, CI gates and benchmarks](SPEC.md).
-Streaming Goose encoders for gzip, raw DEFLATE, zlib, Brotli and Zstandard. No C codec,
+Streaming Goose encoders and decoders for gzip, raw DEFLATE, zlib, Brotli and Zstandard. No C codec,
 FFI handles or native compression library is needed by the program.
 
 ## Build and run
@@ -102,13 +102,18 @@ sidecar files in a temporary directory, including a streamed 9.1 MB asset.
 Run `./build.sh decode` then, for example,
 `./build/decode.elf gzip 1048576 8388608 < input.gz > output`.
 The filter streams provisional plaintext. Discard it on any nonzero exit.
+The pinned CLI stdin helper fills the requested chunk or waits for EOF.
+For a bidirectional pipe requiring progress after every flush pass 1 as the
+read size after max_output. Library calls process each supplied slice directly.
 Import `codecs.stream` and `codecs.decode` for the library.
 
 1. Construct `var d = codecs::decoder(codecs::GZIP, max_input, max_output);`
    or choose RAW or ZLIB for deflate. For Brotli (CLI `br`) also import
    `codecs.br.reader` and `codecs.br_decode` and construct
    `var d = brread::Reader { wire_left: max_input, room: max_output, .. };`
-   as in [the driver](src/decode.goose). Use one decoder per body.
+   as in [the driver](src/decode.goose). For Zstandard (CLI `zstd`) import
+   `codecs.zr.blocks` and `codecs.zs_read` and use `zsread::Reader` with
+   the same fields. Use one decoder per body.
 2. Call `let used, made, rc = codecs::decode(d, src, dst);`. Advance by
    used and consume only dst[..made]. DRAIN requires more output space
    with the unconsumed suffix, even if empty. A zero-length destination

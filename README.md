@@ -82,3 +82,7 @@ decoder. They check exact prefixes before stream end, finalization, invalid
 states, empty input, repeated flushes, short and full blocks, incompressible
 input, and compression of repetitive bytes. The independent decoders are
 test-only dependencies.
+
+For the opt-in [DD integration](SPEC.md#c9-dd-response-coding), run
+`.venv/bin/python integration/test_dd.py`. This tests the typed streaming
+adapter in a staged consumer source tree without changing DD defaults.

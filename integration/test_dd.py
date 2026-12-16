@@ -1,0 +1,101 @@
+"""Check actual DD selection, encode_work and wire output in the opt-in build."""
+import itertools
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+import unittest
+import zlib
+
+import brotli
+
+from consumer import build, dd, OUT
+
+
+def response(path, accept, body, status=0):
+    request = (f"POST /{path} HTTP/1.1\r\nHost: local\r\nAccept-Encoding: {accept}\r\n"
+               f"Content-Length: {len(body)}\r\n\r\n").encode() + body
+    p = subprocess.run([OUT / "dd_entry.elf"], input=request, capture_output=True, timeout=5)
+    if p.returncode != status:
+        raise AssertionError((p.returncode, p.stderr))
+    return p.stdout.split(b"\r\n\r\n", 1)
+
+
+def chunk(wire):
+    n, rest = wire.split(b"\r\n", 1)
+    size = int(n, 16)
+    if size == 0 or rest[size:size+2] != b"\r\n":
+        raise AssertionError("invalid or premature terminal chunk")
+    return rest[:size], rest[size+2:]
+
+
+class DD(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as work:
+            build(dd(Path(work)))
+
+    def test_chunked(self):
+        for mode, window in [("gzip", 31), ("deflate", 15), ("br", None)]:
+            data = random.Random(5).randbytes(200000) + b"ab"*100000
+            head, wire = response("stream", mode, data)
+            self.assertIn(b"transfer-encoding: chunked", head)
+            self.assertIn(b"content-encoding: " + mode.encode(), head)
+            self.assertIn(b'ETag: W/"test"'.lower(), head.lower())
+            reader = zlib.decompressobj(window) if window else brotli.Decompressor()
+            def decode(part):
+                if window:
+                    return reader.decompress(part)
+                result = reader.process(part)
+                while not reader.is_finished():
+                    more = reader.process(b"")
+                    if not more:
+                        break
+                    result += more
+                return result
+            at = 0
+            for n in itertools.cycle([1, 257, 32768, 3, 65537, 8191]):
+                part, wire = chunk(wire)
+                self.assertEqual(decode(part), data[at:at+n])
+                self.assertFalse(reader.eof if window else reader.is_finished())
+                at += n
+                if at >= len(data):
+                    break
+            trailer, wire = chunk(wire)
+            self.assertEqual(decode(trailer), b"")
+            self.assertTrue(reader.eof if window else reader.is_finished())
+            self.assertEqual(wire, b"0\r\n\r\n")
+
+    def test_selection_and_fallback(self):
+        body = b"example " * 2048
+        head, data = response("buffer", "zstd, gzip;q=0.5", body)
+        self.assertIn(b"content-encoding: gzip", head)
+        self.assertEqual(zlib.decompress(data, 31), body)
+        for accept in ("zstd", "identity;q=1,gzip;q=0.4", "br;q=0"):
+            head, data = response("buffer", accept, body)
+            self.assertNotIn(b"content-encoding", head)
+            self.assertEqual(data, body)
+        head, _ = response("buffer", "zstd, identity;q=0", body)
+        self.assertIn(b" 406 ", head)
+        noise = random.Random(4).randbytes(50000)
+        head, data = response("buffer", "gzip", noise)
+        self.assertNotIn(b"content-encoding", head)
+        self.assertIn(b"vary: Accept-Encoding", head)
+        self.assertEqual(data, noise)
+
+    def test_capacity_errors(self):
+        for mode in ("br", "gzip", "deflate"):
+            body = b"test"*4096
+            head, data = response("short", mode, body)
+            self.assertNotIn(b"content-encoding", head)
+            self.assertEqual(data, body)
+            head, _ = response("short", mode+", identity;q=0", body)
+            self.assertIn(b" 503 ", head)
+            head, wire = response("fail", mode, body, status=3)
+            self.assertIn(b"transfer-encoding: chunked", head)
+            _, rest = chunk(wire)
+            self.assertEqual(rest, b"", "failed stream emitted more chunks")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

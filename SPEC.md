@@ -78,4 +78,23 @@ output, and explicit failure on overflow. Exclude unavailable encoders before
 negotiation. Allow identity only if permitted. Never change encoding midstream.
 Pen 0769b24 shares raw DEFLATE between ZIP and gzip, uses deterministic gzip
 framing, and publishes sidecars only when they save at least 10 percent.
-Consumer integration and fallback are separate gates, pending pinned tests.
+DD integration is covered below. Pen export remains a separate gate.
+
+### C9. DD response coding
+
+Run `.venv/bin/python integration/test_dd.py`. The [staging helper](integration/consumer.py)
+verifies DD ca6dff2 by SHA-256, extracts a disposable checkout, and selects the
+real HTTP parser, representation selection, EncodeJob, Encoded, encode_work
+and chunk writer. It filters unavailable encodings before preference ranking.
+A mutable stream replaces the C handle, removing the need for a second handle
+registry. This test is synchronous. DD's scheduler and cross-thread ownership
+are outside this gate.
+
+[The adapter](src/codecs/http.goose) writes a complete job into a fixed caller
+slice, processing input in 32 KiB pieces. Discard both the stream and destination
+on a negative return. Partial output must never reach the wire. The integration
+checks forced one-byte destinations, buffered identity/503 decisions and
+midstream abort with no successful terminal chunk. The driver models identity
+and 406 handling when selection yields no codec. The encoded chunk and buffered
+branches run DD's own encode_work. Independent decoders must see the precise
+input after each chunk, including a chunk larger than the Brotli block.

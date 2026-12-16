@@ -28,6 +28,11 @@ def build(*paths):
     subprocess.run(["./build.sh", *paths], cwd=ROOT, timeout=180, check=True)
 
 
+def decoded(mode, wire, size):
+    return subprocess.check_output([OUT / "decode.elf", mode, str(len(wire)), str(size),
+                                    "211", "4093"], input=wire, timeout=20)
+
+
 def dd(stage, *, zstd=True):
     path = download(f"https://codeload.github.com/mewhhaha/dd/tar.gz/{DD}",
                     "abc1b96ae7ce0fb84e089784c224b0df8a245bd7c0c85ed899104c989a560f67")

@@ -311,3 +311,26 @@ framed input without external history. C14 consumption and cancellation apply.
   on Wasm. Stock in-process rates were 852.6, 707.6, 534.9 and 654.8
   respectively. Pipe and process costs apply to Goose. The audited cold
   three-program build took 0.919 s. No C17 consumer integration is claimed.
+
+### C18. Consumer output through direct decoders
+
+The DD and Pen gates above build decode.elf in the same profile. Preserve
+all independent stock checks. Candidate-to-candidate agreement alone cannot
+establish interoperability.
+
+* `integration/test_dd.py` splits the actual HTTP chunks, sends the compressed
+  body of one chunk at a time to the matching direct decoder and requires
+  the full corresponding plaintext before supplying another. Use concurrent
+  pipe I/O, bounded waits and exact whole-frame input/output budgets.
+  Require zero additional bytes after the terminal trailer. Check negotiated
+  gzip, zlib (HTTP deflate), Brotli and Zstandard, including buffered Zstandard
+  and gzip fallback when Zstandard is unavailable.
+* `integration/test_pen.py` requires byte-for-byte recovery from the ZIP raw
+  DEFLATE stream, gzip variant and Brotli variant for both original and
+  opt-in Pen exports. Decode with 211-byte reads and 4,093-byte output buffers
+  through the same entry used for C14, C16 and C17. Include the large stdin
+  case above the 8 MiB launcher threshold.
+
+These tests replay the wire bytes and archived variants. They do not change
+DD's client negotiation, Pen's exporter defaults or the accepted HTTPS
+Content-Encoding set.

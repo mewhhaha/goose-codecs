@@ -12,14 +12,14 @@ import zipfile
 
 import brotli
 
-from consumer import build, pen, OUT
+from consumer import build, decoded, pen, OUT
 
 
 class Pen(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as work:
-            build(*pen(Path(work)))
+            build("decode", *pen(Path(work)))
 
     def export(self, mode, payload, expected):
         with tempfile.TemporaryDirectory() as work:
@@ -48,6 +48,7 @@ class Pen(unittest.TestCase):
                     data = z.read(name)
                     self.assertEqual(data, (site / name).read_bytes())
                     self.assertLessEqual(len(data)*10, len(payload)*9)
+                    self.assertEqual(decoded("gzip" if ext == "gz" else ext, data, len(payload)), payload)
                     if ext == "br":
                         self.assertEqual(brotli.decompress(data), payload)
                     else:
@@ -58,7 +59,9 @@ class Pen(unittest.TestCase):
                         offset = info.header_offset
                         name_len, extra_len = struct.unpack_from("<HH", encoded, offset+26)
                         start = offset + 30 + name_len + extra_len
-                        self.assertEqual(data[10:-8], encoded[start:start+info.compress_size])
+                        raw = encoded[start:start+info.compress_size]
+                        self.assertEqual(data[10:-8], raw)
+                        self.assertEqual(decoded("raw", raw, len(payload)), payload)
             return encoded
 
     def test_variants(self):

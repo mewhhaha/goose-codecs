@@ -1,4 +1,5 @@
 """Check actual DD selection, encode_work and wire output in the opt-in build."""
+import concurrent.futures
 import itertools
 from pathlib import Path
 import random
@@ -10,7 +11,7 @@ import zlib
 import brotli
 import zstandard
 
-from consumer import build, dd, OUT
+from consumer import build, decoded, dd, OUT
 
 
 def response(path, accept, body, status=0, *, zstd=True):
@@ -34,7 +35,7 @@ class DD(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as work:
-            build(dd(Path(work) / "enabled"), dd(Path(work) / "disabled", zstd=False))
+            build("decode", dd(Path(work) / "enabled"), dd(Path(work) / "disabled", zstd=False))
 
     def test_chunked(self):
         for mode, window in [("gzip", 31), ("deflate", 15), ("br", None), ("zstd", "zstd")]:
@@ -56,8 +57,10 @@ class DD(unittest.TestCase):
                     result += more
                 return result
             at = 0
+            flushed = []
             for n in itertools.cycle([1, 257, 32768, 3, 65537, 8191]):
                 part, wire = chunk(wire)
+                flushed.append((part, data[at:at+n]))
                 self.assertEqual(decode(part), data[at:at+n])
                 self.assertFalse(reader.eof if window else reader.is_finished())
                 at += n
@@ -68,19 +71,49 @@ class DD(unittest.TestCase):
             self.assertTrue(reader.eof if window else reader.is_finished())
             self.assertEqual(wire, b"0\r\n\r\n")
 
+            self.replay("zlib" if mode == "deflate" else mode, flushed, trailer)
+
+    def replay(self, mode, flushed, trailer):
+        # Never feed the next compressed chunk to the direct decoder until
+        # this flush is visible. Read and write concurrently for large chunks.
+        size = sum(len(data) for _, data in flushed)
+        total = sum(len(wire) for wire, _ in flushed)+len(trailer)
+        cmd = [OUT / "decode.elf", mode, str(total), str(size), "1", "4093"]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            with concurrent.futures.ThreadPoolExecutor(2) as io:
+                def feed(wire):
+                    p.stdin.write(wire)
+                    p.stdin.flush()
+
+                try:
+                    for wire, data in flushed:
+                        reading = io.submit(p.stdout.read, len(data))
+                        io.submit(feed, wire).result(timeout=10)
+                        self.assertEqual(reading.result(timeout=10), data)
+                    io.submit(feed, trailer).result(timeout=10)
+                    p.stdin.close()
+                    self.assertEqual(p.wait(timeout=5), 0)
+                    self.assertEqual(p.stdout.read(), b"")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+
     def test_selection_and_fallback(self):
         body = b"example " * 2048
         head, data = response("buffer", "zstd, gzip;q=0.5", body)
         self.assertIn(b"content-encoding: zstd", head)
         reader = zstandard.ZstdDecompressor().decompressobj()
         self.assertEqual(reader.decompress(data), body)
+        self.assertEqual(decoded("zstd", data, len(body)), body)
         self.assertTrue(reader.eof and not reader.unused_data)
         head, data = response("buffer", "zstd;q=0, gzip", body)
         self.assertIn(b"content-encoding: gzip", head)
         self.assertEqual(zlib.decompress(data, 31), body)
+        self.assertEqual(decoded("gzip", data, len(body)), body)
         head, data = response("buffer", "zstd, gzip;q=0.5", body, zstd=False)
         self.assertIn(b"content-encoding: gzip", head)
         self.assertEqual(zlib.decompress(data, 31), body)
+        self.assertEqual(decoded("gzip", data, len(body)), body)
         for accept in ("zstd", "identity;q=1,gzip;q=0.4", "br;q=0"):
             head, data = response("buffer", accept, body, zstd=False)
             self.assertNotIn(b"content-encoding", head)

@@ -123,3 +123,12 @@ shared library (203,565 bytes). Each measurement includes the native process,
 pipes and actual file I/O. Both selected br and gz, and both declined sidecars
 for the 180,000-byte random input. This sample does not justify changing
 Pen's default.
+
+### C11. Independent fragmentation schedules
+
+`test_seeded_segmentation` drives all four wire formats using seeds 0–7.
+Each generates 48 fragments mixing empty writes, individual bytes, repeated
+periods and incompressible bytes with randomly placed sync points. The
+decoder must expose the exact prefix at every flush and EOF only at finish.
+The seed is reported on failure. These finite schedules complement the
+explicit edge cases and do not claim exhaustive coverage.

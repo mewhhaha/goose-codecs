@@ -87,6 +87,25 @@ class StreamTest(unittest.TestCase):
                 with self.subTest(kind=kind, level=level):
                     self.verify(kind, level, ops)
 
+    def test_seeded_segmentation(self):
+        # Record the seed in each subtest so a failing stream can be replayed.
+        # Produce fragments independently of the block schedule in Goose.
+        for seed in range(8):
+            rng = random.Random(seed)
+            ops = []
+            for _ in range(48):
+                n = rng.choice([0, 1, rng.randrange(2, 512), rng.randrange(512, 120000)])
+                period = rng.choice([1, 37, 512, 8192, max(1, n)])
+                pattern = rng.randbytes(period)
+                data = (pattern * (1+n//period))[:n]
+                ops.append((b"P", data))
+                if rng.randrange(3) == 0:
+                    ops.append((b"F", b""))
+            ops.append((b"E", b""))
+            for kind in MODES.values():
+                with self.subTest(seed=seed, kind=kind):
+                    self.verify(kind, (2, 6, 9)[seed % 3], ops)
+
     def test_block_boundaries(self):
         rng = random.Random(12)
         ops = []

@@ -95,5 +95,21 @@ for (const [mode, kind, reference, decode] of formats) {
       {input: data, maxBuffer: 8 << 20, timeout: 30000}), fixture, decode);
     const stock = measure(data => reference(data, options), fixture, decode);
     console.log(mode, label, {goose, stock});
+    if (["gzip", "zlib", "raw"].includes(mode)) {
+      const wire = reference(fixture, options);
+      const speed = fn => {
+        const times = [];
+        for (let i = 0; i < 3; i++) {
+          const start = performance.now();
+          const actual = fn(wire);
+          times.push(performance.now() - start);
+          assert.deepEqual(actual, fixture);
+        }
+        return +(fixture.length/1048576*1000/times.sort((a,b) => a-b)[1]).toFixed(1);
+      };
+      const candidate = speed(input => execFileSync("build/decode.elf",
+        [mode, String(input.length), String(fixture.length)], {input, maxBuffer: 8 << 20, timeout: 30000}));
+      console.log("decode", mode, label, "MiB/s", candidate, "stock", speed(decode));
+    }
   }
 }

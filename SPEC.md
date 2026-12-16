@@ -16,7 +16,7 @@ particular stock encoder is unnecessary.
 | C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
 | C8 | Direct Wasm and native x64 execution | `audit.py` traces a fresh build and checks ELF program headers. `reference.mjs` requires identical driver replies from V8 memory64 and wtime AOT. |
 
-Only encoding is implemented. No whole-system parity, throughput guarantee or
+Decoding is limited to the C14 profile. No whole-system parity, throughput guarantee or
 support for another native architecture is claimed. Stock tools and test
 decoders may use C. None is a library or executable dependency of the shipped
 encoders.
@@ -37,6 +37,7 @@ python3 -m venv .venv
 for opt in -O0 -O2; do
     export GOOSE_OPT="$opt" GOOSEW_DAEMON=0
     .venv/bin/python tests/test_stream.py
+    .venv/bin/python tests/test_decode.py
     .venv/bin/python tests/audit.py
     .venv/bin/python tests/live.py
     node tests/reference.mjs
@@ -184,3 +185,35 @@ identity or 406 according to their alternatives. Test the buffered body
 and every streamed job with stock 1.5.7, including the one-byte first job,
 EOF and capacity failures. The adapter owns one state per response. Peak
 concurrent DD memory and threaded worker throughput remain unmeasured.
+
+### C14. Bounded decoding for HTTP clients
+
+`tests/test_decode.py` and `tests/reference.mjs` run independently generated
+stock zlib streams through the direct-AOT candidate. RFC 1951 raw DEFLATE,
+RFC 1950 zlib (HTTP deflate) and a single RFC 1952 gzip member are supported.
+Reject preset dictionaries, reserved flags, trailing bytes and concatenation.
+Gzip metadata is consumed without retention. Check FHCRC, CRC32, ISIZE and
+Adler-32 when applicable. All output is provisional until successful finish.
+
+* `test_fragmentation` covers stored, fixed and dynamic codes with 1-byte
+  input or output, history wrap and unaligned ends. `test_live` waits for
+  each sync-flushed prefix before feeding the next. The 32 MiB run used
+  472 KiB peak RSS at -O2 with a required ceiling of 24 MiB.
+* `test_frame_end`, `test_optional_fields` and `test_invalid` exercise every
+  truncated prefix of small frames, bad blocks, optional fields including
+  65,535 bytes of extra data, checksums and extra input.
+* `test_limits_and_cancel` covers exact budgets, excessive compressed and
+  decoded bytes, cancellation before input and while draining. Budget the
+  entire representation, including framing. A slice larger than remaining
+  wire credit fails before consumption. A fixed 32 KiB private history can
+  contain pending plaintext. The public output budget is strict. Cancellation
+  is cooperative between calls. Bound each call with small borrowed slices.
+* Node 24.22.3 stock gzip level 2 to Goose -O2 measured 379 MiB/s on JSON,
+  337 on noise and 37 on DD JS versus stock in-process 998, 946 and 404.
+  Rates include pipe overhead for the candidate. The three-program cold
+  audited build took 0.716 seconds.
+
+Next validate the HTTPS worker over TLS, including metadata removal on
+success only. Longer term, use the same drain and aggregate limit contract
+for RFC 7932 Brotli, including WOFF2 payloads, and RFC 8878 Zstandard.
+Neither decoder is implemented or accepted. No browser integration is claimed.

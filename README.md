@@ -71,7 +71,7 @@ frame with unknown content size and no dictionary.
 Brotli uses Pen's prefix code encoder with fresh 32 KiB match searches per
 meta-block. It falls back to stored blocks, flushes via empty metadata blocks
 and finishes with an empty last block. No shared dictionary or quality control
-is implemented. The library does not implement decoding or
+is implemented. The library does not implement
 DD's native encoder handle ABI. See [third-party notices](THIRD_PARTY.md).
 
 ## Verification
@@ -96,3 +96,21 @@ adapter in a staged consumer source tree without changing DD defaults.
 For the opt-in [Pen comparison](SPEC.md#c10-pen-web-export), run
 `.venv/bin/python integration/test_pen.py`. Both variants use real ZIP and
 sidecar files in a temporary directory, including a streamed 9.1 MB asset.
+
+## Bounded decode
+
+Run `./build.sh decode` then, for example,
+`./build/decode.elf gzip 1048576 8388608 < input.gz > output`.
+The filter streams provisional plaintext. Discard it on any nonzero exit.
+Import `codecs.stream` and `codecs.decode` for the library.
+
+1. Construct `var d = codecs::decoder(codecs::GZIP, max_input, max_output);`
+   or choose RAW or ZLIB for deflate. Use one decoder for a single body.
+2. Call `let used, made, rc = codecs::decode(d, src, dst);`. Advance by
+   used and consume only dst[..made]. DRAIN requires more output space
+   with the unconsumed suffix, even if empty. A zero-length destination
+   pauses progress. NEED_INPUT consumes the whole slice. END verifies the
+   frame. Continue checking for trailing data until transport EOF.
+3. At body EOF require `codecs::finish(d) == 0` before committing output.
+   Use `codecs::cancel(d)` between calls to abort. Negative statuses are
+   sticky. Discard all output on error. See [C14](SPEC.md#c14-bounded-decoding-for-http-clients).

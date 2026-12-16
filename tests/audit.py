@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as work:
     started = time.monotonic()
     subprocess.run(["strace", "-f", "-qq", "-s", "1024", "-e",
                     "trace=execve,execveat,open,openat,openat2", "-o", log,
-                    "./build.sh", "encode", "frames"], cwd=root, check=True, timeout=180,
+                    "./build.sh", "encode", "frames", "decode"], cwd=root, check=True, timeout=180,
                    env=dict(os.environ, GOOSEW_DAEMON="0", XDG_CACHE_HOME=work))
     elapsed = time.monotonic() - started
     seen = set()
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as work:
         raise SystemExit(f"unexpected tool set {sorted(seen)}")
     print(f"cold traced build {elapsed:.3f}s, tools {sorted(seen)}")
 
-for stem in ["encode", "frames"]:
+for stem in ["encode", "frames", "decode"]:
     path = root / "build" / stem
     wasm = path.with_suffix(".wasm").read_bytes()
     elf = path.with_suffix(".elf").read_bytes()

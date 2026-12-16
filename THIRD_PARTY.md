@@ -40,3 +40,9 @@ modules under a local namespace. The support module extracts bit, endian
 and XXH64 functions. Integer squaring replaces the math library logarithm
 in the FSE cost estimate to remove the gs_log2 native import. The adapter
 in `src/codecs/zstd.goose` owns configuration and stream lifecycle.
+
+The decoder adapts the incremental RFC 1951 reader from the same
+SorinS/goose-compress revision under Apache-2.0. `src/codecs/inflate.goose`
+shares the existing tables, enforces the advertised zlib window and omits
+dictionary, reset and whole-buffer interfaces. `src/codecs/decode.goose`
+implements the bounded protocol, gzip and zlib framing independently.

@@ -32,9 +32,9 @@ unpack "https://github.com/mewhhaha/wtime/releases/download/v0.14.0/wtime-aot-v0
 if [[ $# == 0 ]]; then set -- encode; fi
 for target in "$@"; do
     case "$target" in
-        encode|frames) source="src/$target.goose" ;;
+        encode|frames|decode) source="src/$target.goose" ;;
         /*.goose) source="$target"; target=${source##*/}; target=${target%.goose} ;;
-        *) echo "expected encode, frames or absolute .goose path" >&2; exit 2 ;;
+        *) echo "expected encode, frames, decode or absolute .goose path" >&2; exit 2 ;;
     esac
     "$stage/$pkg/bin/goosew" "$source" --target wasm-direct \
         --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"

@@ -309,7 +309,10 @@ fn match_zstd_dfast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
         var step = 1;
         var next_step = ip + ZSTD_DFAST_STEP;
         var ip1 = ip + 1;
-        var hl0 = hash_long(load64(e.win, ip));
+        // One little-endian probe supplies both hashes, the prefix,
+        // and the four-byte repeat check one byte ahead.
+        var current = load64(e.win, ip);
+        var hl0 = hash_long(current);
         var cl0 = e.long[hl0];
         var hl1 = 0;
         // The match: where it starts, its distance, and its length, with p
@@ -320,20 +323,21 @@ fn match_zstd_dfast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
         var rep = false;
         while ip1 <= limit {
             let here = (e.base + ip) as! u32;
-            let hs0 = hash_short(load64(e.win, ip));
+            let hs0 = hash_short(current);
             let cs0 = e.head[hs0];
             e.long[hl0] = here;
             e.head[hs0] = here;
-            if off1 <= ip + 1 && load32(e.win, ip + 1 - off1) == load32(e.win, ip + 1) {
+            if off1 <= ip + 1 && load32(e.win, ip + 1 - off1) == ((current >> 8) as! u32) {
                 p = ip + 1;
                 d = off1;
                 len = 4 + zstd_match_len(e.win,p - d + 4, p + 4, end - p - 4);
                 rep = true;
                 break;
             }
-            hl1 = hash_long(load64(e.win, ip1));
+            let following = load64(e.win, ip1);
+            hl1 = hash_long(following);
             let dl = (here - cl0) as i64;
-            if dl >= 1 && dl < ZSTD_WINDOW && dl <= ip && load64(e.win, ip - dl) == load64(e.win, ip) {
+            if dl >= 1 && dl < ZSTD_WINDOW && dl <= ip && load64(e.win, ip - dl) == current {
                 p = ip;
                 d = dl;
                 len = 8 + zstd_match_len(e.win,p - d + 8, p + 8, end - p - 8);
@@ -341,13 +345,13 @@ fn match_zstd_dfast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
             }
             let cl1 = e.long[hl1];
             let ds = (here - cs0) as i64;
-            if ds >= 1 && ds < ZSTD_WINDOW && ds <= ip && load32(e.win, ip - ds) == load32(e.win, ip) {
+            if ds >= 1 && ds < ZSTD_WINDOW && ds <= ip && load32(e.win, ip - ds) == (current as! u32) {
                 p = ip;
                 d = ds;
                 len = 4 + zstd_match_len(e.win,p - d + 4, p + 4, end - p - 4);
                 let d1 = ((e.base + ip1) as! u32 - cl1) as i64;
                 if d1 >= 1 && d1 < ZSTD_WINDOW && d1 <= ip1 &&
-                   load64(e.win, ip1 - d1) == load64(e.win, ip1) {
+                   load64(e.win, ip1 - d1) == following {
                     let n = 8 + zstd_match_len(e.win,ip1 - d1 + 8, ip1 + 8, end - ip1 - 8);
                     if n > len {
                         p = ip1;
@@ -363,6 +367,7 @@ fn match_zstd_dfast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
             }
             ip = ip1;
             ip1 += step;
+            current = following;
             hl0 = hl1;
             cl0 = cl1;
         }

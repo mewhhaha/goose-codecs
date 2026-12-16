@@ -398,3 +398,23 @@ wrap and expand overlap only from initialized spans. In addition to C17
 stock streams, test_sequence.py checks 44 stock-verified combinations
 of offsets and write cursors in a 1024-byte window. C17's 32 MiB live
 train peaked at 2960 KiB here. This change leaves the encoder unchanged.
+
+### C21. Reuse Zstandard matcher probes
+
+The level 2 and 3 matcher now reuses its little-endian 64-bit probe across
+both hashes, prefix comparisons and the one-byte-ahead repeat test. Keep
+the selected match order, offsets, history, checksum and flush policy.
+C5, C7, C18 and C20 remain required in both profiles.
+
+For the optimization-specific comparison, build integration/bench_dd.py
+at ca33546 and retain build/dd_entry.elf outside the tree. Set
+`ENCODER_BASELINE` to its absolute path and run the C20 harness at the
+new revision with the same profile. This adds 16 alternating paired
+timings and requires exact HTTP response equality. Ordinary CI prints
+the optional baseline status and checks the mandatory stock comparison.
+
+On one pinned x86-64 CPU, -O2, median of three such runs, HTTP throughput
+in MiB/s changed from 8.12 to 8.67 on buffered JS, 29.52 to 31.53 on
+streamed JSON and 44.77 to 45.06 on repeated JS. The last difference is
+small relative to run variability. All three coded lengths and HTTP bytes
+matched the prior commit. See C20 for process and oracle differences.

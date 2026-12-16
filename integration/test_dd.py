@@ -14,10 +14,11 @@ import zstandard
 from consumer import build, decoded, dd, OUT
 
 
-def response(path, accept, body, status=0, *, zstd=True):
+def response(path, accept, body, status=0, *, zstd=True, binary=None):
     request = (f"POST /{path} HTTP/1.1\r\nHost: local\r\nAccept-Encoding: {accept}\r\n"
                f"Content-Length: {len(body)}\r\n\r\n").encode() + body
-    p = subprocess.run([OUT / ("dd_entry.elf" if zstd else "dd_disabled.elf")], input=request, capture_output=True, timeout=5)
+    cmd = binary or OUT / ("dd_entry.elf" if zstd else "dd_disabled.elf")
+    p = subprocess.run([cmd], input=request, capture_output=True, timeout=5)
     if p.returncode != status:
         raise AssertionError((p.returncode, p.stderr))
     return p.stdout.split(b"\r\n\r\n", 1)

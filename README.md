@@ -130,3 +130,8 @@ Import `codecs.stream` and `codecs.decode` for the library.
 The [private HTTPS compatibility gate](SPEC.md#c15-private-https-worker-gate)
 runs a staged DD worker over loopback TCP and TLS 1.3 against libcurl.
 It verifies gzip, HTTP deflate and the preselected legacy fallback.
+
+The [DD worker gate](SPEC.md#c23-scriptw-fetch-and-representation-control)
+compares a Scriptw guest with a serial HTTP control. Supply a private
+goose-linux checkout to also test two process workers, blocked delivery,
+cancellation and reuse. This is an isolated opt-in adapter.

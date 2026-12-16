@@ -442,3 +442,58 @@ No codec handle crosses an address space. Identity preserves the
 response headers, including DD's Vary policy. The C9 and C20 gates run
 this path with standard output as the sink. Process-worker scheduling
 requires separate evidence.
+
+### C23. Scriptw fetch and representation control
+
+Run `python3 integration/test_workers.py` in both profiles on x86-64
+Linux. CI requires this gate. Generate a fixture Wasm module with DD's
+e2e helpers, stage the pinned C9 source and call its scriptw_request,
+the guest's dd_init, dd_alloc and dd_fetch through wtime, then the
+original scriptw_response. The fixture extracts the body after the two
+variable length fields, copies it behind status 200 and two headers,
+and returns the packed response. Compare the complete HTTP bytes to
+C22 without the guest. Validate independently with stock decoders.
+Cover two distinct excerpts from DD's web runtime, seeded noise,
+identity, all four codings, quality selection, 406, buffered fallback
+or 503 on insufficient space and a broken stream after its first flush.
+Audit both builds and artifacts using tests/audit.py.
+
+### C24. Two process workers and cancellation
+
+With a separate private goose-linux clone containing
+`759659c856050f2e190236805a83abcc06685e79`, run from this repo:
+
+```sh
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$opt python3 integration/test_workers.py ../goose-linux || exit 1
+done
+```
+
+This requires C23 and adds the Linux repository's audited x64 link
+path. The two repositories use the same pinned v2026.6-2 and v0.14.0
+tools for this gate. The checkout is read through git archive. No CI
+cross-repository credential is assumed. A missing pin or failed gate
+fails this command. The single-repository CI explicitly omits C24.
+
+In temporary sources, retain Linux L19's staged DD script_thread,
+script_execute, guest permit and task/result queues. Deliver the HTTP
+request to its lane, call scriptw_request before execution and
+scriptw_response after permit release. Run C22 inline on that same
+lane. The adapter replaces dispatch to DD's separate encoding pool to
+keep encoder ownership local across process address spaces. No pointer
+or mutable stream state travels in a packet.
+
+Limit each lane to one request (53248 bytes including headers, 49152
+body), one unacknowledged chunk and at most 61440 data bytes per
+result under L21's 65536-byte packed limit. Use two result slots.
+Park after headers and the first flushed byte. Require the other worker
+to complete before restoring credit or sending cancellation. Expect
+exact serial bytes after resume. Cancellation must end with an empty
+error and no additional chunk or terminal marker. Reuse both lanes on
+the next turn. Check 136 responses including a 32-turn run, trace two
+successful child joins and eventfd close. Both profiles passed locally.
+This tests Scriptw process ownership and explicit sink credit. TCP
+backpressure, client disconnects, DD's live HTTP event loop, independent
+encoding-pool scheduling and genuine shared-memory threads remain open.
+Next exercise delivery to a disconnecting transport with a bounded
+credit deadline and stale-request protection before reusing a lane.

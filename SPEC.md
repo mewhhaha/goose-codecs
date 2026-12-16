@@ -11,7 +11,7 @@ particular stock encoder is unnecessary.
 | C2 | [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) zlib framing for HTTP deflate. CM=8, CINFO=7, FDICT clear, FCHECK and big-endian Adler-32. | C1 plus `test_standard_check_values` using 123456789. |
 | C3 | [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) one gzip member, MTIME=0, no optional fields, OS=255, little-endian CRC32 and ISIZE modulo 2^32. | C1 plus `test_standard_check_values`. Inputs over 4 GiB remain unverified. |
 | C4 | [RFC 7932](https://www.rfc-editor.org/rfc/rfc7932) Brotli with WBITS=16, compressed and stored blocks, byte-aligned metadata flush and an empty final block. | `test_streams`, `test_cli` and `test_block_boundaries` use the independent Brotli decoder. No dictionary or quality control. |
-| C5 | [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878) Zstandard | **Unsupported**. Never select codec 2 until a Goose implementation passes stock frame, window, checksum and streaming interoperability. |
+| C5 | [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878) Zstandard | `test_zstd_frame` checks the empty frame, header, raw, compressed and RLE blocks, references across flushes and checksum rejection. C6–C8 apply. |
 | C6 | Each push consumes the complete input. No output overwrite, no retained input slices. Flush exposes all prior input before EOF. Finish is idempotent. Reject invalid configurations and operations after finish. | `frames.goose` checks the prefix sentinel. `test_empty_and_closed`, `test_invalid_configuration`, `live.py` and `test_streams` check errors and boundaries. |
 | C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
 | C8 | Direct Wasm and native x64 execution | `audit.py` traces a fresh build and checks ELF program headers. `reference.mjs` requires identical driver replies from V8 memory64 and wtime AOT. |
@@ -44,8 +44,8 @@ done
 ```
 
 No required command may be skipped. The pinned Node distribution supplies
-zlib 1.3.2.1-motley-285e94b and Brotli 1.2.1 encode/decode oracles. Python's
-zlib and Brotli 1.2.0 check incremental decoding independently. Deterministic
+zlib 1.3.2.1-motley-285e94b, Brotli 1.2.1 and Zstandard 1.5.7 encode/decode oracles. Python's
+zlib, Brotli 1.2.0 and zstandard 0.25.0 (1.5.7) check incremental decoding independently. Deterministic
 generators create fixtures in memory, including empty streams, single-byte
 pushes, empty flushes, random data and 64 KiB boundaries.
 
@@ -126,7 +126,7 @@ Pen's default.
 
 ### C11. Independent fragmentation schedules
 
-`test_seeded_segmentation` drives all four wire formats using seeds 0–7.
+`test_seeded_segmentation` drives all five wire formats using seeds 0–7.
 Each generates 48 fragments mixing empty writes, individual bytes, repeated
 periods and incompressible bytes with randomly placed sync points. The
 decoder must expose the exact prefix at every flush and EOF only at finish.
@@ -148,3 +148,29 @@ and end-to-end rates, not isolated encoder speeds.
 | raw | .289 / .284 | 20.8 / 116 | .353 / .353 | 20.5 / 103 |
 | zlib | .289 / .285 | 22.9 / 115 | .353 / .353 | 24.8 / 104 |
 | br | .263 / .268 | 17.7 / 107 | .360 / .321 | 20.9 / 118 |
+
+
+### C5. Zstandard profile
+
+The encoder uses a 128 KiB window and block limit, raw or Huffman literals,
+FSE sequences and a low-32-bit XXH64 trailer. No dictionary, pledged size,
+multithreading or decoding. Levels 2 and 3 share the double-fast matcher.
+The sliding window is necessary to compress related DD response chunks.
+Independent raw blocks would lose that history. The test repeats 32 KiB of
+noise across a flush and requires a compressed second block below 64 bytes.
+The pinned native backend rejects gs_log2. FSE table costs therefore use
+fixed-point binary logarithms in Goose, with no native math bridge.
+
+With Zstandard included the traced two-program builds took 0.867 s (-O0)
+and 0.716 s (-O2). C7 observed 6,640 KiB peak RSS for Zstandard at -O2.
+One optimized run of the C12 harness at level 2 gave these results.
+
+| Input | Ratio Goose / stock | MiB/s Goose / stock |
+| --- | --- | --- |
+| Repeated JSON | .000107 / .000107 | 172 / 3762 |
+| Noise | 1.000025 / 1.000025 | 181 / 608 |
+| DD JS | .271 / .284 | 13.7 / 264 |
+| Driver Wasm | .305 / .307 | 19.1 / 241 |
+
+The native filter is substantially slower in this comparison. Profile it
+inside the consumer before recommending any default change.

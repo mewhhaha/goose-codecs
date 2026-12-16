@@ -3,13 +3,13 @@
 Each plan must state both the immediate result and its place in the long-term
 design. Include fixtures, reference implementations and a measurable exit test.
 
-* **Near term** — test gzip, raw DEFLATE, zlib and Brotli incrementally on
+* **Near term** — test gzip, raw DEFLATE, zlib, Brotli and Zstandard incrementally on
   goosew direct Wasm → wtime-aot. Prove DD chunk and Pen export behavior against
   disposable pinned consumer trees, with bounded output and explicit fallback.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without
-  leaking HTTP policy or project-specific allocation into the codecs. Add zstd
-  only after RFC 8878 and independent interoperability gates pass.
+  leaking HTTP policy or project-specific allocation into the codecs. Keep Zstandard
+  history across jobs and track memory per concurrent response.
 
 Ship small verified parts of that architecture. Where a shortcut would duplicate,
 delay or force rework of the durable design, skip it and explain why in the

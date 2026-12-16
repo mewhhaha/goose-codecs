@@ -8,12 +8,23 @@ import zlib
 from pathlib import Path
 
 import brotli
+import zstandard
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build"
-RAW, BR, GZIP, ZLIB = 0, 1, 3, 4
-MODES = {"br": BR, "raw": RAW, "gzip": GZIP, "zlib": ZLIB}
+RAW, BR, ZSTD, GZIP, ZLIB = 0, 1, 2, 3, 4
+MODES = {"zstd": ZSTD, "br": BR, "raw": RAW, "gzip": GZIP, "zlib": ZLIB}
 WINDOWS = {RAW: -15, GZIP: 31, ZLIB: 15}
+
+
+def decoder(kind):
+    if kind == ZSTD:
+        if zstandard.ZSTD_VERSION != (1, 5, 7):
+            raise AssertionError(f"expected stock Zstd 1.5.7, got {zstandard.ZSTD_VERSION}")
+        return zstandard.ZstdDecompressor().decompressobj()
+    if kind == BR:
+        return brotli.Decompressor()
+    return zlib.decompressobj(WINDOWS[kind])
 
 
 def calls(kind, level, ops):
@@ -45,7 +56,7 @@ class StreamTest(unittest.TestCase):
         replies = calls(kind, level, ops)
         expected = bytearray()
         decoded = bytearray()
-        reader = brotli.Decompressor() if kind == BR else zlib.decompressobj(WINDOWS[kind])
+        reader = decoder(kind)
         for (op, chunk), (status, data) in zip(ops, replies):
             self.assertEqual(status, 0)
             expected.extend(chunk)
@@ -77,13 +88,40 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(int.from_bytes(z[:2], "big") % 31, 0)
         self.assertEqual(z[-4:], bytes.fromhex("09 1e 01 de"))
 
+    def test_zstd_frame(self):
+        # First store noise verbatim. The second block can only be small
+        # if the encoder keeps history across an explicit flush.
+        noise = random.Random(1).randbytes(32768)
+        ops = [(b"P", noise), (b"F", b""), (b"P", noise), (b"F", b""),
+               (b"P", b"x"*8000), (b"E", b"")]
+        for level in (1, 2, 3):
+            self.verify(ZSTD, level, ops)
+            frame = b"".join(d for _, d in calls(ZSTD, level, ops))
+            self.assertEqual(frame[:6], bytes.fromhex("28 b5 2f fd 04 38"))
+            pos = 6
+            for index, kind in enumerate([0, 2, 1]):  # raw, compressed, RLE
+                h = int.from_bytes(frame[pos:pos+3], "little")
+                self.assertEqual(h & 1, int(index == 2))
+                self.assertEqual((h >> 1) & 3, kind)
+                size = h >> 3
+                if kind == 2:
+                    self.assertLess(size, 64)
+                else:
+                    self.assertEqual(size, 32768 if kind == 0 else 8000)
+                pos += 3 + (1 if kind == 1 else size)
+            self.assertEqual(pos + 4, len(frame))
+            with self.assertRaises(zstandard.ZstdError):
+                decoder(ZSTD).decompress(frame[:-1] + bytes([frame[-1] ^ 1]))
+        self.assertEqual(calls(ZSTD, 2, [(b"E", b"")])[0],
+                         (0, bytes.fromhex("28 b5 2f fd 04 38 01 00 00 99 e9 d8 51")))
+
     def test_streams(self):
         random_bytes = random.Random(7).randbytes(135001)
         ops = [(b"F", b""), (b"P", b""), (b"P", b"a"), (b"F", b""), (b"F", b""),
                (b"P", bytes(range(256))*256), (b"P", b"abc"*35000), (b"F", b""),
                (b"P", random_bytes), (b"F", b""), (b"P", b"last\x00"), (b"E", b"")]
         for kind in MODES.values():
-            for level in ([2] if kind == BR else range(-2, 10)):
+            for level in ([2] if kind == BR else [1, 2, 3] if kind == ZSTD else range(-2, 10)):
                 with self.subTest(kind=kind, level=level):
                     self.verify(kind, level, ops)
 
@@ -104,7 +142,7 @@ class StreamTest(unittest.TestCase):
             ops.append((b"E", b""))
             for kind in MODES.values():
                 with self.subTest(seed=seed, kind=kind):
-                    self.verify(kind, (2, 6, 9)[seed % 3], ops)
+                    self.verify(kind, ((1, 2, 3) if kind == ZSTD else (2, 6, 9))[seed % 3], ops)
 
     def test_block_boundaries(self):
         rng = random.Random(12)
@@ -126,7 +164,7 @@ class StreamTest(unittest.TestCase):
             self.assertEqual(results[1:], [(0, b""), (-9, b""), (-9, b"")])
 
     def test_invalid_configuration(self):
-        for kind, level in [(GZIP, 10), (RAW, 12), (ZLIB, 99), (255, 2)]:
+        for kind, level in [(ZSTD, 0), (ZSTD, 4), (GZIP, 10), (RAW, 12), (ZLIB, 99), (255, 2)]:
             ops = [(b"P", b"bad"), (b"F", b""), (b"E", b"")]
             self.assertEqual(calls(kind, level, ops), [(-9, b"")] * 3)
 
@@ -137,7 +175,7 @@ class StreamTest(unittest.TestCase):
                     compressed = subprocess.check_output([OUT / "encode.elf", name],
                                                          input=payload, timeout=10)
                     decoded = (brotli.decompress(compressed) if kind == BR
-                               else zlib.decompress(compressed, WINDOWS[kind]))
+                               else decoder(kind).decompress(compressed))
                     self.assertEqual(decoded, payload)
                     if len(payload) > 100000:
                         self.assertLess(len(compressed), len(payload)//10)

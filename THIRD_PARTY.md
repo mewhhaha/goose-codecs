@@ -28,3 +28,15 @@ from `deflate.goose` with the prefix trees and run encoder from
 `brotli.goose`. The adaptation uses a local namespace and non-final 64 KiB
 or smaller blocks. `src/codecs/brotli.goose` supplies stream framing, stored
 blocks, buffering, sync points and finalization.
+
+## kaitk/goose-compress
+
+[Revision 2721776](https://github.com/kaitk/goose-compress/tree/2721776a3d717b4901a7a671889af63e96ec7479)
+is available under MIT or Apache-2.0. This adaptation uses the
+[MIT license](licenses/kaitk-goose-compress-MIT). Retain that notice.
+
+`src/codecs/zs` contains the Zstandard encoder, FSE, literals and Huffman
+modules under a local namespace. The support module extracts bit, endian
+and XXH64 functions. Integer squaring replaces the math library logarithm
+in the FSE cost estimate to remove the gs_log2 native import. The adapter
+in `src/codecs/zstd.goose` owns configuration and stream lifecycle.

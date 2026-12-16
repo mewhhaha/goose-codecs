@@ -2,6 +2,7 @@ import std;
 import os;
 import codecs.stream;
 import codecs.brotli;
+import codecs.zstd;
 
 fn encode<T>(state: T&) {
     var data: u8[>..] = [];
@@ -19,6 +20,11 @@ fn encode<T>(state: T&) {
 fn main() {
     let argv = args();
     if argv.len == 2 {
+        if argv[1] == "zstd" {
+            var z = codecs::zstd();
+            encode(z);
+            return;
+        }
         if argv[1] == "br" {
             var br = codecs::Brotli {};
             encode(br);
@@ -32,6 +38,6 @@ fn main() {
             return;
         }
     }
-    write_stderr("usage: encode.elf gzip|raw|zlib|br\n");
+    write_stderr("usage: encode.elf gzip|raw|zlib|br|zstd\n");
     exit(2);
 }

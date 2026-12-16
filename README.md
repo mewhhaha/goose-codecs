@@ -1,7 +1,7 @@
 # goose-codecs
 
 See [the format contract, CI gates and benchmarks](SPEC.md).
-Streaming Goose encoders for gzip, raw DEFLATE, zlib and Brotli. No C codec,
+Streaming Goose encoders for gzip, raw DEFLATE, zlib, Brotli and Zstandard. No C codec,
 FFI handles or native compression library is needed by the program.
 
 ## Build and run
@@ -18,7 +18,7 @@ printf 'hello\n' | ./build/encode.elf gzip | gzip -dc
 ```
 
 [encode.goose](src/encode.goose) reads stdin in 32 KiB chunks, pushes each
-chunk, and finishes at EOF. Select `raw`, `gzip`, `zlib` or `br`. The filter
+chunk, and finishes at EOF. Select `raw`, `gzip`, `zlib`, `br` or `zstd`. The filter
 does not flush every chunk. For a live response, explicitly call flush at
 each application boundary.
 
@@ -51,6 +51,12 @@ level 6 and 0 stores uncompressed data. The default here is 2, matching DD.
 Use one mutable state per stream. Avoid copying it. DEFLATE uses about 450 KiB
 of state. Brotli uses at most 64 KiB of pending input and per-block scratch.
 
+Import `codecs.zstd` and use `var state = codecs::zstd();` for RFC 8878.
+Use level 1 for the fast matcher or 2 (default) or 3 for double-fast.
+Budget about 1 MiB of state per active encoder plus scratch and output.
+Flush preserves the 128 KiB history. One stream emits one checksummed
+frame with unknown content size and no dictionary.
+
 * Push consumes the supplied slice and may produce no bytes. The bytes are
   borrowed only for this call. Use a distinct output builder.
 * Flush makes all input so far decodable without ending the stream. Finish
@@ -65,7 +71,7 @@ of state. Brotli uses at most 64 KiB of pending input and per-block scratch.
 Brotli uses Pen's prefix code encoder with fresh 32 KiB match searches per
 meta-block. It falls back to stored blocks, flushes via empty metadata blocks
 and finishes with an empty last block. No shared dictionary or quality control
-is implemented. This initial library does not implement zstd, decoding, or
+is implemented. The library does not implement decoding or
 DD's native encoder handle ABI. See [third-party notices](THIRD_PARTY.md).
 
 ## Verification
@@ -77,8 +83,8 @@ python3 -m venv .venv
 ```
 
 Tests build and run the actual filter and a binary [test driver](src/frames.goose).
-They decode each push, flush and finish with Python's zlib or Google's Brotli
-decoder. They check exact prefixes before stream end, finalization, invalid
+They decode each push, flush and finish with independent zlib, Brotli and
+Zstandard decoders. They check exact prefixes before stream end, finalization, invalid
 states, empty input, repeated flushes, short and full blocks, incompressible
 input, and compression of repetitive bytes. The independent decoders are
 test-only dependencies.

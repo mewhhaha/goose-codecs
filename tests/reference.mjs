@@ -42,7 +42,9 @@ function wasm(input) {
   return Buffer.concat(output);
 }
 
+assert.equal(process.versions.zstd, "1.5.7");
 const formats = [
+  ["zstd", 2, z.zstdCompressSync, z.zstdDecompressSync],
   ["gzip", 3, z.gzipSync, z.gunzipSync],
   ["raw", 0, z.deflateRawSync, z.inflateRawSync],
   ["zlib", 4, z.deflateSync, z.inflateSync],
@@ -86,7 +88,8 @@ for (const [mode, kind, reference, decode] of formats) {
   const native = execFileSync("build/frames.elf", {input});
   assert.deepEqual(wasm(input), native);
   const options = kind === 1 ? {params: {[z.constants.BROTLI_PARAM_QUALITY]: 3,
-    [z.constants.BROTLI_PARAM_LGWIN]: 20}} : {level: 2};
+    [z.constants.BROTLI_PARAM_LGWIN]: 20}}
+    : kind === 2 ? {params: {[z.constants.ZSTD_c_compressionLevel]: 2}} : {level: 2};
   for (const [label, fixture] of [["json", text], ["noise", noise], ["dd-js", dd], ["wasm", driver]]) {
     const goose = measure(data => execFileSync("build/encode.elf", [mode],
       {input: data, maxBuffer: 8 << 20, timeout: 30000}), fixture, decode);
@@ -94,4 +97,3 @@ for (const [mode, kind, reference, decode] of formats) {
     console.log(mode, label, {goose, stock});
   }
 }
-console.log("UNSUPPORTED: RFC 8878 emission. A stock zstd round trip cannot certify a Goose encoder.");

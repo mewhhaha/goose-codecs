@@ -5,9 +5,7 @@ import struct
 import subprocess
 from pathlib import Path
 
-import brotli
-import zlib
-from test_stream import BR, MODES, OUT, WINDOWS
+from test_stream import BR, MODES, OUT, decoder
 
 
 def request(proc, op, data=b""):
@@ -23,7 +21,7 @@ def request(proc, op, data=b""):
 
 
 def verify(kind):
-    reader = brotli.Decompressor() if kind == BR else zlib.decompressobj(WINDOWS[kind])
+    reader = decoder(kind)
     with subprocess.Popen([OUT / "frames.elf"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             proc.stdin.write(bytes([kind, 4]))

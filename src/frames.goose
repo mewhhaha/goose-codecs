@@ -6,6 +6,7 @@ import os;
 import binary;
 import codecs.stream;
 import codecs.brotli;
+import codecs.zstd;
 
 fn drive<T>(state: T&) {
     var header: u8[>..] = [];
@@ -40,6 +41,11 @@ fn drive<T>(state: T&) {
 fn main() {
     var start: u8[>..] = [];
     if !read_stdin(start, 2) || start.len != 2 { exit(2); }
+    if start[0] == codecs::ZSTD {
+        var z = codecs::zstd((start[1] as i64)-2);
+        drive(z);
+        return;
+    }
     if start[0] == codecs::BR {
         var br = codecs::Brotli {};
         drive(br);

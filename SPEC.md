@@ -199,6 +199,9 @@ Adler-32 when applicable. All output is provisional until successful finish.
   input or output, history wrap and unaligned ends. `test_live` waits for
   each sync-flushed prefix before feeding the next. The 32 MiB run used
   472 KiB peak RSS at -O2 with a required ceiling of 24 MiB.
+* `test_stock_block_schedules` uses seed 11962 for 256 mixed streams.
+  Vary stock strategy, level, memory, partial-byte block boundaries, sync
+  and full flush independently of the consumer's read and write sizes.
 * `test_frame_end`, `test_optional_fields` and `test_invalid` exercise every
   truncated prefix of small frames, bad blocks, optional fields including
   65,535 bytes of extra data, checksums and extra input.

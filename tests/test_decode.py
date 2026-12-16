@@ -43,6 +43,28 @@ class Decode(unittest.TestCase):
                         with self.subTest(mode=mode, level=level, n=n, chunk=chunk, room=room):
                             self.assertEqual(decode(mode, wire, n, chunk=chunk, room=room), plain)
 
+    def test_stock_block_schedules(self):
+        # Replayable combinations of encoder settings and synchronization
+        # points. In particular, Z_BLOCK can stop at a partial byte.
+        rng = random.Random(11962)
+        for case in range(256):
+            mode, window = rng.choice(list(FORMATS.items()))
+            c = zlib.compressobj(rng.randrange(10), zlib.DEFLATED, window,
+                                 rng.randrange(1, 10), rng.randrange(5))
+            data = bytearray()
+            wire = bytearray()
+            for _ in range(rng.randrange(1, 8)):
+                part = rng.randbytes(rng.randrange(1, 4000)) * rng.randrange(8)
+                data.extend(part)
+                wire.extend(c.compress(part))
+                sync = rng.choice([zlib.Z_SYNC_FLUSH, zlib.Z_FULL_FLUSH, zlib.Z_BLOCK])
+                wire.extend(c.flush(sync))
+            wire.extend(c.flush())
+            with self.subTest(case=case, mode=mode):
+                got = decode(mode, wire, len(data), room=rng.randrange(1, 1024),
+                             chunk=rng.randrange(1, 4096))
+                self.assertEqual(got, data)
+
     def test_limits_and_cancel(self):
         data = b"x"*500000
         for mode in FORMATS:

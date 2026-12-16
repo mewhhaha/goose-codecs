@@ -5,6 +5,7 @@ import std;
 import os;
 import binary;
 import codecs.stream;
+import codecs.brotli;
 
 fn drive<T>(state: T&) {
     var header: u8[>..] = [];
@@ -39,6 +40,11 @@ fn drive<T>(state: T&) {
 fn main() {
     var start: u8[>..] = [];
     if !read_stdin(start, 2) || start.len != 2 { exit(2); }
+    if start[0] == codecs::BR {
+        var br = codecs::Brotli {};
+        drive(br);
+        return;
+    }
     var state = codecs::encoder(start[0] as i64, (start[1] as i64)-2);
     drive(state);
 }

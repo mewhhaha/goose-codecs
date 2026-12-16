@@ -1,0 +1,83 @@
+# goose-codecs
+
+Streaming Goose encoders for gzip, raw DEFLATE, zlib and Brotli. No C codec,
+FFI handles or native compression library is needed by the program.
+
+## Build and run
+
+On Linux x86-64 use Bash, curl, tar, sha256sum and glibc 2.39+ for the
+build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-2
+and wtime-aot v0.14.0, then caches the archives locally. The first stage
+produces a direct memory64 Wasm file. The second emits a standalone ELF.
+
+```sh
+./build.sh
+printf 'hello\n' | ./build/encode.elf gzip | gzip -dc
+./build/encode.elf br < README.md > build/readme.br
+```
+
+[encode.goose](src/encode.goose) reads stdin in 32 KiB chunks, pushes each
+chunk, and finishes at EOF. Select `raw`, `gzip`, `zlib` or `br`. The filter
+does not flush every chunk. For a live response, explicitly call flush at
+each application boundary.
+
+## As a library
+
+Place [src/codecs](src/codecs) next to the entry point.
+
+```goose
+import std;
+import codecs.stream;
+import codecs.brotli;
+
+fn main() {
+    var state = codecs::encoder(codecs::GZIP);
+    var out: u8[>..] = [];
+    assert(codecs::push(state, "first", out) == 0);
+    assert(codecs::flush(state, out) == 0);
+    // Deliver out to the consumer before clearing it.
+    out.clear();
+    assert(codecs::push(state, "last", out) == 0);
+    assert(codecs::finish(state, out) == 0);
+    // Deliver out, including the trailer.
+}
+```
+
+Use `codecs::encoder(codecs::RAW)` for RFC 1951, `codecs::encoder(codecs::ZLIB)`
+for HTTP deflate, and `var state = codecs::Brotli {};` for br. The DEFLATE family
+accepts an optional level from -2 through 9. -2 means Huffman only, -1 selects
+level 6 and 0 stores uncompressed data. The default here is 2, matching DD.
+Use one mutable state per stream. Avoid copying it. DEFLATE uses about 450 KiB
+of state. Brotli uses at most 64 KiB of pending input and per-block scratch.
+
+* Push consumes the supplied slice and may produce no bytes. The bytes are
+  borrowed only for this call. Use a distinct output builder.
+* Flush makes all input so far decodable without ending the stream. Finish
+  emits the final block and trailer. A second finish succeeds without output.
+* All three append to the caller's builder and return 0 on success. A bad
+  level or format is rejected on the first operation. Invalid operations,
+  including a push or flush after finish, return -9.
+* Send every emitted byte in order. Chunk the input and drain the output to
+  limit caller memory. No asynchronous scheduling or socket ownership is
+  implied.
+
+Brotli uses Pen's prefix code encoder with fresh 32 KiB match searches per
+meta-block. It falls back to stored blocks, flushes via empty metadata blocks
+and finishes with an empty last block. No shared dictionary or quality control
+is implemented. This initial library does not implement zstd, decoding, or
+DD's native encoder handle ABI. See [third-party notices](THIRD_PARTY.md).
+
+## Verification
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tests/requirements.txt
+.venv/bin/python tests/test_stream.py
+```
+
+Tests build and run the actual filter and a binary [test driver](src/frames.goose).
+They decode each push, flush and finish with Python's zlib or Google's Brotli
+decoder. They check exact prefixes before stream end, finalization, invalid
+states, empty input, repeated flushes, short and full blocks, incompressible
+input, and compression of repetitive bytes. The independent decoders are
+test-only dependencies.

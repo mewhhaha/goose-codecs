@@ -7,10 +7,12 @@ import unittest
 import zlib
 from pathlib import Path
 
+import brotli
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build"
-RAW, GZIP, ZLIB = 0, 3, 4
-MODES = {"raw": RAW, "gzip": GZIP, "zlib": ZLIB}
+RAW, BR, GZIP, ZLIB = 0, 1, 3, 4
+MODES = {"br": BR, "raw": RAW, "gzip": GZIP, "zlib": ZLIB}
 WINDOWS = {RAW: -15, GZIP: 31, ZLIB: 15}
 
 
@@ -43,13 +45,24 @@ class StreamTest(unittest.TestCase):
         replies = calls(kind, level, ops)
         expected = bytearray()
         decoded = bytearray()
-        reader = zlib.decompressobj(WINDOWS[kind])
+        reader = brotli.Decompressor() if kind == BR else zlib.decompressobj(WINDOWS[kind])
         for (op, chunk), (status, data) in zip(ops, replies):
             self.assertEqual(status, 0)
             expected.extend(chunk)
-            decoded.extend(reader.decompress(data))
-            self.assertFalse(reader.unused_data or reader.unconsumed_tail)
-            self.assertEqual(reader.eof, op == b"E")
+            if kind == BR:
+                decoded.extend(reader.process(data))
+                # The decoder can retain decoded bytes in its ring. Drain
+                # with zero additional input before checking a sync point.
+                while not reader.is_finished():
+                    more = reader.process(b"")
+                    if not more:
+                        break
+                    decoded.extend(more)
+                self.assertEqual(reader.is_finished(), op == b"E")
+            else:
+                decoded.extend(reader.decompress(data))
+                self.assertFalse(reader.unused_data or reader.unconsumed_tail)
+                self.assertEqual(reader.eof, op == b"E")
             if op in (b"F", b"E"):
                 self.assertEqual(decoded, expected)
 
@@ -59,9 +72,22 @@ class StreamTest(unittest.TestCase):
                (b"P", bytes(range(256))*256), (b"P", b"abc"*35000), (b"F", b""),
                (b"P", random_bytes), (b"F", b""), (b"P", b"last\x00"), (b"E", b"")]
         for kind in MODES.values():
-            for level in range(-2, 10):
+            for level in ([2] if kind == BR else range(-2, 10)):
                 with self.subTest(kind=kind, level=level):
                     self.verify(kind, level, ops)
+
+    def test_block_boundaries(self):
+        rng = random.Random(12)
+        ops = []
+        for n in (1, 15, 16, 17, 127, 258, 32767, 32768, 65535, 65536, 65537, 131072):
+            # Trigger compressed and stored blocks in both orders, including
+            # transitions out of a partial byte and into a fresh output buffer.
+            ops.extend([(b"P", b"z"*n), (b"P", rng.randbytes(n)), (b"F", b""),
+                        (b"P", rng.randbytes(n)), (b"P", b"z"*n), (b"F", b"")])
+        ops.append((b"E", b""))
+        for kind in MODES.values():
+            with self.subTest(kind=kind):
+                self.verify(kind, 2, ops)
 
     def test_empty_and_closed(self):
         for kind in MODES.values():
@@ -80,7 +106,9 @@ class StreamTest(unittest.TestCase):
                 with self.subTest(mode=name, size=len(payload)):
                     compressed = subprocess.check_output([OUT / "encode.elf", name],
                                                          input=payload, timeout=10)
-                    self.assertEqual(zlib.decompress(compressed, WINDOWS[kind]), payload)
+                    decoded = (brotli.decompress(compressed) if kind == BR
+                               else zlib.decompress(compressed, WINDOWS[kind]))
+                    self.assertEqual(decoded, payload)
                     if len(payload) > 100000:
                         self.assertLess(len(compressed), len(payload)//10)
 

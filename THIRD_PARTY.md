@@ -17,3 +17,14 @@ and change notices when redistributing the adapted source.
 The pinned source compiled and encoded a sync-flushed gzip member under
 goosew v2026.6-2 direct Wasm and wtime-aot v0.14.0 before extraction.
 The independent tests exercise the extracted code.
+
+## Pen
+
+[Revision 0769b24](https://github.com/mewhhaha/pen/tree/0769b2421d0edd7bcc9ddb605de59efc80295119/pen-goose/src)
+is distributed under [MIT](licenses/pen-MIT). Retain that notice.
+
+`src/codecs/br_block.goose` combines the LZ77 match finder and bit helpers
+from `deflate.goose` with the prefix trees and run encoder from
+`brotli.goose`. The adaptation uses a local namespace and non-final 64 KiB
+or smaller blocks. `src/codecs/brotli.goose` supplies stream framing, stored
+blocks, buffering, sync points and finalization.

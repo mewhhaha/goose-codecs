@@ -116,4 +116,5 @@ Import `codecs.stream` and `codecs.decode` for the library.
    sticky. Discard all output on error. See [C14](SPEC.md#c14-bounded-decoding-for-http-clients).
 
 The [private HTTPS compatibility gate](SPEC.md#c15-private-https-worker-gate)
-runs a staged DD worker over TLS 1.3 against the libcurl reference.
+runs a staged DD worker over loopback TCP and TLS 1.3 against libcurl.
+It verifies gzip, HTTP deflate and the preselected legacy fallback.

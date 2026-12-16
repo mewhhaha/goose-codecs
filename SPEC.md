@@ -221,12 +221,13 @@ Neither decoder is implemented or accepted. No browser integration is claimed.
 ### C15. Private HTTPS worker gate
 
 Run `python3 integration/test_https.py /path/to/goose-https` with a checkout
-containing [fa41f1c](https://github.com/mewhhaha/goose-https/tree/fa41f1c6b8acd3ac6c46b7c849bed6bbdad043e1).
+containing [708f4a3](https://github.com/mewhhaha/goose-https/tree/708f4a3dbea04904ed90250713f37163f712d692).
 The script archives that commit into a disposable directory. It uses the
 consumer's verified goosew v2026.6-5 and wtime-aot v0.15.0 x64 toolchain,
-explicit roots and TLS 1.3 socketpair fixtures. Install patch, OpenSSL, GCC
-and libcurl development headers for the independent DD reference. Only the
-reference is compiled with GCC. Both direct-AOT profiles verify ELF headers.
+pinned goose-linux TCP transport, explicit roots and loopback TLS 1.3.
+Install patch, OpenSSL, GCC
+and libcurl 8.14.1 development headers for the independent DD reference.
+Only the reference and its separate fallback process are compiled with GCC. Both direct-AOT profiles verify ELF headers.
 The private checkout is unavailable to ordinary single-repo CI. CI records
 this missing gate explicitly. A C14 pass cannot establish C15.
 
@@ -242,7 +243,16 @@ an error. The normal identity path is also tested. No automatic retries
 or production fallback switch. Keep libcurl selected outside this opt-in
 scope, including stacked codings, redirects and system trust.
 
-The local fast and release runs passed with 3,592,984- and 5,717,432-byte
-ELFs. These are staged DD worker runs. Neither consumer checkout changes.
-The test covers cancellation while awaiting another record. The fixture
-does not inject asynchronous interrupts inside a synchronous decode call.
+The fast and release runs passed with 3,371,649- and 5,885,057-byte
+worker ELFs. The staged transport polls the cancellation fd and checks the
+deadline between output batches. Gzip and RFC 1950 HTTP deflate use distinct
+strict decoders. Reject stacked and duplicate coding fields. Compare large
+chunked gzip with both the oracle and the preselected libcurl route. The
+upstream worker suite counts legacy transfers to detect unintended replay.
+It also exercises policy denials, certificate errors, timeout, cancellation,
+preselected fallback and concurrency. The test spools the worker JSON result
+to a temporary file so a full pipe cannot block TLS connection teardown.
+
+Neither consumer checkout changes. These tests do not cover the DD event
+loop, DNS, slot reuse, shared-process threading, WASI or asynchronous
+interrupts within a single synchronous decode call.

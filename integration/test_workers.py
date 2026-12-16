@@ -12,7 +12,7 @@ import brotli
 import zstandard
 
 from consumer import ROOT, OUT
-from test_dd import chunk
+from test_dd import chunk, drain_brotli
 from worker_host import stage
 
 SEP = b"\r\n\r\n"
@@ -27,7 +27,7 @@ def request(path, accept, body):
 def stock(mode, parts, complete=True):
     if mode == "br":
         dec = brotli.Decompressor()
-        result = [dec.process(part) for part in parts]
+        result = [drain_brotli(dec, part) for part in parts]
         assert dec.is_finished() == complete
     else:
         dec = (zstandard.ZstdDecompressor().decompressobj() if mode == "zstd" else

@@ -497,3 +497,54 @@ backpressure, client disconnects, DD's live HTTP event loop, independent
 encoding-pool scheduling and genuine shared-memory threads remain open.
 Next exercise delivery to a disconnecting transport with a bounded
 credit deadline and stale-request protection before reusing a lane.
+
+### C25. Concurrent Scriptw delivery and independent native DD reference
+
+Use C24's private checkout and Python environment on Debian 13 x86-64.
+The separate test executable requires GCC 14.2 and development headers
+for Brotli 1.1.0, Zstandard 1.5.7 and zlib 1.3.1. It checks the linked
+codec versions. Run the following on two allowed logical CPUs (adjust
+the affinity pair to match the host). CI lacks this private pairing.
+
+```sh
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$opt taskset -c 0,1 python3 integration/bench_workers.py ../goose-linux || exit 1
+done
+```
+
+After both candidate build audits, compile [the test driver](tests/dd_oracle.c)
+against the same pinned DD archive's host/native/encoding.c. Its only
+role is an independent executable. It creates and drops a fresh native
+encoder on each turn with DD's actual levels, destination sizing, flush
+and finish operations. Check each flushed prefix, including the first
+byte on cancellation, and the exact final decoded bytes with independent
+stock decoders. Drain pending decoder output at each boundary. Verify
+each worker response against the complete C23 HTTP response. No time
+thresholds or byte equality between different compressors.
+
+Example on AMD EPYC 9V74 with -O2 and the first 49152 bytes of DD's web
+runtime (buffered JS) or WPT expectations (streamed JSON). Sizes exclude
+HTTP framing. Rates are aggregate input MiB/s, median of three runs of
+16 requests per active lane. Both profiles passed with identical coded
+sizes. The -O2 traced cold build of the paired worker took 7.22 seconds
+with cached archives and produced 2990331 Wasm bytes and an 8899166-byte
+static ELF.
+
+| Input | Coding | Goose bytes | Native bytes | One lane | Two lanes | Two native encoders |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| JS | br | 13139 | 13801 | 11.23 | 12.50 | 166.96 |
+| JS | zstd | 13994 | 14540 | 10.38 | 18.46 | 302.56 |
+| JS | gzip | 14710 | 14780 | 13.42 | 24.13 | 162.42 |
+| JS | deflate | 14698 | 14768 | 13.18 | 23.90 | 159.45 |
+| JSON | br | 4356 | 3995 | 13.57 | 23.99 | 205.16 |
+| JSON | zstd | 3966 | 4050 | 11.61 | 14.47 | 440.56 |
+| JSON | gzip | 4156 | 4157 | 14.96 | 28.94 | 378.69 |
+| JSON | deflate | 4144 | 4145 | 14.07 | 28.78 | 372.59 |
+
+Both timings include process startup and pipes. Goose also includes
+Scriptw fetch, HTTP parsing, negotiation, framing, worker queues, credit
+and joins. The native pair measures codec work in two concurrent
+subprocesses. It excludes guest and HTTP costs. These measurements
+cannot establish DD server throughput parity. Streamed Brotli used
+361 extra bytes. Isolate dispatch and encoder costs on larger samples
+before deciding which optimization to pursue.

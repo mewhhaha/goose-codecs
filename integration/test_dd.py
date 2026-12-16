@@ -32,6 +32,17 @@ def chunk(wire):
     return rest[:size], rest[size+2:]
 
 
+def drain_brotli(reader, part):
+    """Drain pending output before attributing any bytes to the next flush."""
+    result = reader.process(part)
+    while not reader.is_finished():
+        more = reader.process(b"")
+        if not more:
+            break
+        result += more
+    return result
+
+
 class DD(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -50,13 +61,7 @@ class DD(unittest.TestCase):
             def decode(part):
                 if window:
                     return reader.decompress(part)
-                result = reader.process(part)
-                while not reader.is_finished():
-                    more = reader.process(b"")
-                    if not more:
-                        break
-                    result += more
-                return result
+                return drain_brotli(reader, part)
             at = 0
             flushed = []
             for n in itertools.cycle([1, 257, 32768, 3, 65537, 8191]):

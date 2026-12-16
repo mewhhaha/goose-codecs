@@ -33,7 +33,7 @@ jobs:
       - run: node tests/reference.mjs
       - run: .venv/bin/python integration/test_dd.py
       - run: .venv/bin/python integration/test_workers.py
-      - run: echo '::notice::C24 NOT RUN here. Requires a private goose-linux checkout. See SPEC.md.'
+      - run: echo '::notice::C24 and C25 NOT RUN here. Requires a private goose-linux checkout. See SPEC.md.'
       - run: .venv/bin/python integration/bench_dd.py
       - run: .venv/bin/python integration/test_pen.py
       - name: Record private compatibility gate

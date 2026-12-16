@@ -213,7 +213,36 @@ Adler-32 when applicable. All output is provisional until successful finish.
   Rates include pipe overhead for the candidate. The three-program cold
   audited build took 0.716 seconds.
 
-Next validate the HTTPS worker over TLS, including metadata removal on
+See C15 for the HTTPS worker over TLS, including metadata removal on
 success only. Longer term, use the same drain and aggregate limit contract
 for RFC 7932 Brotli, including WOFF2 payloads, and RFC 8878 Zstandard.
 Neither decoder is implemented or accepted. No browser integration is claimed.
+
+### C15. Private HTTPS worker gate
+
+Run `python3 integration/test_https.py /path/to/goose-https` with a checkout
+containing [fa41f1c](https://github.com/mewhhaha/goose-https/tree/fa41f1c6b8acd3ac6c46b7c849bed6bbdad043e1).
+The script archives that commit into a disposable directory. It uses the
+consumer's verified goosew v2026.6-5 and wtime-aot v0.15.0 x64 toolchain,
+explicit roots and TLS 1.3 socketpair fixtures. Install patch, OpenSSL, GCC
+and libcurl development headers for the independent DD reference. Only the
+reference is compiled with GCC. Both direct-AOT profiles verify ELF headers.
+The private checkout is unavailable to ordinary single-repo CI. CI records
+this missing gate explicitly. A C14 pass cannot establish C15.
+
+The staged worker drains each pending compressed batch into 4 KiB output
+slices before accepting another TLS record. DD requires a complete response,
+so retain up to 8 MiB of provisional decoded bytes. Mark decoded only after
+successful finish. DD's next_header then omits Content-Encoding and
+Content-Length. Require the remaining header, body, status and URL to match
+the native transfer after DD's filtering. A seeded 258,000-byte fixture
+spans multiple TLS records. Truncation, trailing data, corrupt ISIZE, an
+8 MiB + 1 expansion, unsupported coding and cancellation must publish only
+an error. The normal identity path is also tested. No automatic retries
+or production fallback switch. Keep libcurl selected outside this opt-in
+scope, including stacked codings, redirects and system trust.
+
+The local fast and release runs passed with 3,592,984- and 5,717,432-byte
+ELFs. These are staged DD worker runs. Neither consumer checkout changes.
+The test covers cancellation while awaiting another record. The fixture
+does not inject asynchronous interrupts inside a synchronous decode call.

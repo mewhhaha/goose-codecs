@@ -29,3 +29,5 @@ jobs:
       - run: node tests/reference.mjs
       - run: .venv/bin/python integration/test_dd.py
       - run: .venv/bin/python integration/test_pen.py
+      - name: Record private compatibility gate
+        run: echo '::notice::C15 NOT RUN here. Requires a separate private goose-https checkout. See SPEC.md.'

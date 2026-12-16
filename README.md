@@ -114,3 +114,6 @@ Import `codecs.stream` and `codecs.decode` for the library.
 3. At body EOF require `codecs::finish(d) == 0` before committing output.
    Use `codecs::cancel(d)` between calls to abort. Negative statuses are
    sticky. Discard all output on error. See [C14](SPEC.md#c14-bounded-decoding-for-http-clients).
+
+The [private HTTPS compatibility gate](SPEC.md#c15-private-https-worker-gate)
+runs a staged DD worker over TLS 1.3 against the libcurl reference.

@@ -16,7 +16,7 @@ particular stock encoder is unnecessary.
 | C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
 | C8 | Direct Wasm and native x64 execution | `audit.py` traces a fresh build and checks ELF program headers. `reference.mjs` requires identical driver replies from V8 memory64 and wtime AOT. |
 
-Decoding is limited to the C14 profile. No whole-system parity, throughput guarantee or
+Decoding is covered by C14 and C16. No whole-system parity, throughput guarantee or
 support for another native architecture is claimed. Stock tools and test
 decoders may use C. None is a library or executable dependency of the shipped
 encoders.
@@ -38,6 +38,7 @@ for opt in -O0 -O2; do
     export GOOSE_OPT="$opt" GOOSEW_DAEMON=0
     .venv/bin/python tests/test_stream.py
     .venv/bin/python tests/test_decode.py
+    .venv/bin/python tests/test_brotli.py
     .venv/bin/python tests/audit.py
     .venv/bin/python tests/live.py
     node tests/reference.mjs
@@ -217,9 +218,8 @@ Adler-32 when applicable. All output is provisional until successful finish.
   audited build took 0.716 seconds.
 
 See C15 for the HTTPS worker over TLS, including metadata removal on
-success only. Longer term, use the same drain and aggregate limit contract
-for RFC 7932 Brotli, including WOFF2 payloads, and RFC 8878 Zstandard.
-Neither decoder is implemented or accepted. No browser integration is claimed.
+success only. C16 covers Brotli including a WOFF2 payload. Zstandard decoding
+remains open. No browser integration is claimed.
 
 ### C15. Private HTTPS worker gate
 
@@ -259,3 +259,28 @@ to a temporary file so a full pipe cannot block TLS connection teardown.
 Neither consumer checkout changes. These tests do not cover the DD event
 loop, DNS, slot reuse, shared-process threading, WASI or asynchronous
 interrupts within a single synchronous decode call.
+
+### C16. Bounded RFC 7932 decoding
+
+Use the C14 consumption, cancellation, sticky error, EOF and provisional
+output rules for one standard stream. No large-window extension, external
+dictionary or concatenation. Accept WBITS 10–24, all literal context modes,
+static dictionary transforms, uncompressed, metadata and compressed blocks.
+Check padding and trailing bytes. Brotli has no integrity checksum.
+Bound retained history by the declared window (at most 16 MiB), entropy
+tables by the three sets of 256 trees, input lookahead by 8 KiB and
+dictionary expansion by one word. Account separately for caller buffers.
+
+* `tests/test_brotli.py` checks stock 1.2.0 encoder settings across the
+  window range and qualities 0, 4 and 11, empty and binary data, one-byte
+  input and output, truncations, malformed headers and padding, budgets,
+  cancellation and visible output before the next sync flush.
+* The same test fetches a SHA-256 pinned Inter Latin 400 WOFF2 file from
+  @fontsource/inter 5.2.8, derives its payload offset and transformed
+  length from the table directory, then compares all 62,223 bytes with
+  stock Brotli. WOFF2 table reconstruction and browser integration are outside
+  this gate. A missing font fails the test.
+* With a 20-bit window, 32 MiB of flushed data took 1,696 KiB peak RSS
+  locally in -O2. Require under 24 MiB for this fixture. On DD JavaScript,
+  `tests/reference.mjs` measured 18.3 MiB/s through the pipe versus 323.2
+  in-process stock. Rates vary by machine.

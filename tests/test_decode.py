@@ -109,7 +109,7 @@ class Decode(unittest.TestCase):
         decode("zlib", b"\x78\x00", 0, 1)
         decode("zlib", b"\x78\x20", 0, 5)
         decode("gzip", bytes(10), 0, 1)
-        decode("br", b"abc", 0, 9)
+        decode("unknown", b"abc", 0, 9)
 
     def test_live(self):
         with subprocess.Popen([CLI, "gzip", str(1<<26), str(1<<25), "1", "4096"],

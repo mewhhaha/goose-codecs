@@ -105,7 +105,10 @@ The filter streams provisional plaintext. Discard it on any nonzero exit.
 Import `codecs.stream` and `codecs.decode` for the library.
 
 1. Construct `var d = codecs::decoder(codecs::GZIP, max_input, max_output);`
-   or choose RAW or ZLIB for deflate. Use one decoder for a single body.
+   or choose RAW or ZLIB for deflate. For Brotli (CLI `br`) also import
+   `codecs.br.reader` and `codecs.br_decode` and construct
+   `var d = brread::Reader { wire_left: max_input, room: max_output, .. };`
+   as in [the driver](src/decode.goose). Use one decoder per body.
 2. Call `let used, made, rc = codecs::decode(d, src, dst);`. Advance by
    used and consume only dst[..made]. DRAIN requires more output space
    with the unconsumed suffix, even if empty. A zero-length destination

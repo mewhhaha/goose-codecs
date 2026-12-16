@@ -46,3 +46,15 @@ SorinS/goose-compress revision under Apache-2.0. `src/codecs/inflate.goose`
 shares the existing tables, enforces the advertised zlib window and omits
 dictionary, reset and whole-buffer interfaces. `src/codecs/decode.goose`
 implements the bounded protocol, gzip and zlib framing independently.
+
+## RFC 7932 decoder data
+
+The decoder uses Google's [Brotli v1.2.0](https://github.com/google/brotli/tree/028fb5a23661f123017c060daa546b55cf4bde29)
+static dictionary, context, transform and prefix tables under the
+[MIT license](licenses/google-brotli-MIT). The Goose reader implements the
+RFC and uses the standard format constants. Run
+`python3 tests/br_tables.py /path/to/brotli` to verify the two checked-in
+data blobs against that Git object. Add `--write` to regenerate them from
+c/common/dictionary.bin, context.c and transform.c/h. No foreign decoder code
+or compiler is needed to use the blobs. Inter is downloaded by the test
+only and is not redistributed.

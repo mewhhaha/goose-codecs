@@ -7,11 +7,12 @@ design. Include fixtures, reference implementations and a measurable exit test.
   goosew direct Wasm → wtime-aot. Prove DD chunk and Pen export behavior against
   disposable pinned consumer trees, with bounded output and explicit fallback.
   Prove bounded gzip decoding at the HTTPS worker boundary with independent TLS fixtures.
+  Check bounded Brotli decoding against stock and real WOFF2 data.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without
   leaking HTTP policy or project-specific allocation into the codecs. Keep Zstandard
   history across jobs and track memory per concurrent response. Extend the bounded decoder
-  contract to Brotli and Zstandard after independent malformed-stream tests.
+  contract to Zstandard and consumer adapters with independent malformed-stream tests.
 
 Ship small verified parts of that architecture. Where a shortcut would duplicate,
 delay or force rework of the durable design, skip it and explain why in the

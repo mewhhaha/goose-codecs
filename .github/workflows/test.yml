@@ -24,6 +24,7 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/python -m pip install -r tests/requirements.txt
       - run: .venv/bin/python tests/test_stream.py
       - run: .venv/bin/python tests/test_decode.py
+      - run: .venv/bin/python tests/test_brotli.py
       - run: .venv/bin/python tests/audit.py
       - run: .venv/bin/python tests/live.py
       - run: node tests/reference.mjs

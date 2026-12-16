@@ -28,7 +28,7 @@ def build(*paths):
     subprocess.run(["./build.sh", *paths], cwd=ROOT, timeout=180, check=True)
 
 
-def dd(stage):
+def dd(stage, *, zstd=True):
     path = download(f"https://codeload.github.com/mewhhaha/dd/tar.gz/{DD}",
                     "abc1b96ae7ce0fb84e089784c224b0df8a245bd7c0c85ed899104c989a560f67")
     with tarfile.open(path) as a:
@@ -39,8 +39,9 @@ def dd(stage):
     old = policy.read_text()
     marker = "for i in 1..5 {"
     assert old.count(marker) == 1
+    disabled = "" if zstd else " || i == codecs::ZSTD"
     policy.write_text("import codecs.http;\n" + old.replace(
-        marker, marker + "\n        if !codecs::http_available(i) { continue; }"))
+        marker, marker + "\n        if !codecs::http_available(i)" + disabled + " { continue; }"))
     # Select DD's job types and encoder, leaving the thread scheduler out.
     # Exclusive stream ownership is an explicit typed argument in this host.
     encoder = src / "dd_encoding.goose"
@@ -55,7 +56,7 @@ def dd(stage):
             "    let n = codecs::write_chunk(state, body, data[..], finish);\n" +
             work[work.index("    if job.slot == ENCODE_BODY"):])
     encoder.write_text("import std;\nimport codecs.http;\nimport dd_http;\nimport http_encoding;\n" + job + work)
-    entry = src / "dd_entry.goose"
+    entry = src / ("dd_entry.goose" if zstd else "dd_disabled.goose")
     shutil.copyfile(ROOT / "integration/dd_entry.goose", entry)
     return entry
 

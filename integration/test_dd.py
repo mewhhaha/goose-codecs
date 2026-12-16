@@ -8,14 +8,15 @@ import unittest
 import zlib
 
 import brotli
+import zstandard
 
 from consumer import build, dd, OUT
 
 
-def response(path, accept, body, status=0):
+def response(path, accept, body, status=0, *, zstd=True):
     request = (f"POST /{path} HTTP/1.1\r\nHost: local\r\nAccept-Encoding: {accept}\r\n"
                f"Content-Length: {len(body)}\r\n\r\n").encode() + body
-    p = subprocess.run([OUT / "dd_entry.elf"], input=request, capture_output=True, timeout=5)
+    p = subprocess.run([OUT / ("dd_entry.elf" if zstd else "dd_disabled.elf")], input=request, capture_output=True, timeout=5)
     if p.returncode != status:
         raise AssertionError((p.returncode, p.stderr))
     return p.stdout.split(b"\r\n\r\n", 1)
@@ -33,16 +34,17 @@ class DD(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as work:
-            build(dd(Path(work)))
+            build(dd(Path(work) / "enabled"), dd(Path(work) / "disabled", zstd=False))
 
     def test_chunked(self):
-        for mode, window in [("gzip", 31), ("deflate", 15), ("br", None)]:
+        for mode, window in [("gzip", 31), ("deflate", 15), ("br", None), ("zstd", "zstd")]:
             data = random.Random(5).randbytes(200000) + b"ab"*100000
             head, wire = response("stream", mode, data)
             self.assertIn(b"transfer-encoding: chunked", head)
             self.assertIn(b"content-encoding: " + mode.encode(), head)
             self.assertIn(b'ETag: W/"test"'.lower(), head.lower())
-            reader = zlib.decompressobj(window) if window else brotli.Decompressor()
+            reader = (zstandard.ZstdDecompressor().decompressobj() if mode == "zstd"
+                      else zlib.decompressobj(window) if window else brotli.Decompressor())
             def decode(part):
                 if window:
                     return reader.decompress(part)
@@ -69,13 +71,21 @@ class DD(unittest.TestCase):
     def test_selection_and_fallback(self):
         body = b"example " * 2048
         head, data = response("buffer", "zstd, gzip;q=0.5", body)
+        self.assertIn(b"content-encoding: zstd", head)
+        reader = zstandard.ZstdDecompressor().decompressobj()
+        self.assertEqual(reader.decompress(data), body)
+        self.assertTrue(reader.eof and not reader.unused_data)
+        head, data = response("buffer", "zstd;q=0, gzip", body)
+        self.assertIn(b"content-encoding: gzip", head)
+        self.assertEqual(zlib.decompress(data, 31), body)
+        head, data = response("buffer", "zstd, gzip;q=0.5", body, zstd=False)
         self.assertIn(b"content-encoding: gzip", head)
         self.assertEqual(zlib.decompress(data, 31), body)
         for accept in ("zstd", "identity;q=1,gzip;q=0.4", "br;q=0"):
-            head, data = response("buffer", accept, body)
+            head, data = response("buffer", accept, body, zstd=False)
             self.assertNotIn(b"content-encoding", head)
             self.assertEqual(data, body)
-        head, _ = response("buffer", "zstd, identity;q=0", body)
+        head, _ = response("buffer", "zstd, identity;q=0", body, zstd=False)
         self.assertIn(b" 406 ", head)
         noise = random.Random(4).randbytes(50000)
         head, data = response("buffer", "gzip", noise)
@@ -84,7 +94,7 @@ class DD(unittest.TestCase):
         self.assertEqual(data, noise)
 
     def test_capacity_errors(self):
-        for mode in ("br", "gzip", "deflate"):
+        for mode in ("br", "gzip", "deflate", "zstd"):
             body = b"test"*4096
             head, data = response("short", mode, body)
             self.assertNotIn(b"content-encoding", head)

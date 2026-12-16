@@ -3,10 +3,11 @@ namespace codecs;
 import std;
 import codecs.stream;
 import codecs.brotli;
+import codecs.zstd;
 
 // HTTP content codings available to the negotiator. Raw DEFLATE is only
-// meaningful to a container such as ZIP. Codec 2 (zstd) remains unavailable.
-fn http_available(kind: i64) -> bool { kind == BR || kind == GZIP || kind == ZLIB }
+// meaningful to a container such as ZIP.
+fn http_available(kind: i64) -> bool { kind == BR || kind == ZSTD || kind == GZIP || kind == ZLIB }
 
 // Deliver one complete application chunk, with a sync point or stream end.
 // Caller must discard the stream and dst on error. Keep scratch bounded even

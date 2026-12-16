@@ -174,3 +174,13 @@ One optimized run of the C12 harness at level 2 gave these results.
 
 The native filter is substantially slower in this comparison. Profile it
 inside the consumer before recommending any default change.
+
+### C13. DD Zstandard negotiation
+
+C9 now stages two separate builds of DD's selection loop. In the first,
+Zstandard can win over gzip and is excluded at q=0. The second explicitly
+disables Zstandard before ranking. The same requests must negotiate gzip,
+identity or 406 according to their alternatives. Test the buffered body
+and every streamed job with stock 1.5.7, including the one-byte first job,
+EOF and capacity failures. The adapter owns one state per response. Peak
+concurrent DD memory and threaded worker throughput remain unmeasured.

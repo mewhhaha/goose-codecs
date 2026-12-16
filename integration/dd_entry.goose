@@ -4,6 +4,7 @@ import std;
 import os;
 import codecs.stream;
 import codecs.brotli;
+import codecs.zstd;
 import codecs.http;
 import dd_http;
 import http_encoding;
@@ -58,6 +59,9 @@ fn main() {
         if kind == 0 { http_write_response(200, "text/plain", "vary: Accept-Encoding\n", req.body, false, false, wire); }
         else { http_write_response(406, "", "vary: Accept-Encoding\n", "", false, false, wire); }
         write_stdout(wire);
+    } else if kind == codecs::ZSTD {
+        var zs = codecs::zstd();
+        run(zs, req, kind, choice.required, vary);
     } else if kind == codecs::BR {
         var br = codecs::Brotli {};
         run(br, req, kind, choice.required, vary);

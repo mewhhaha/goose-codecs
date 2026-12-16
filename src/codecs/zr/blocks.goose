@@ -119,6 +119,36 @@ fn distance(d: Reader&, code: i64, empty: bool) -> i64 {
     return value;
 }
 
+// The caller validates the offset and the complete output span first.
+// Consume a wrapped history prefix, then seed one period in the current
+// block. Double the initialized suffix to expand overlapping matches.
+// Every copy reads only bytes already reconstructed.
+fn match_bytes(d: Reader&, off: i64, len: i64) {
+    let start = d.plain.len;
+    let end = start+len;
+    d.plain.resize(end,0);
+    var at = start;
+    if off > start {
+        let n = min(off-start,len);
+        var pos = d.head+start-off;
+        if pos < 0 { pos += d.history.len; }
+        let first = min(n,d.history.len-pos);
+        copy_from(d.plain[at..at+first],d.history[pos..pos+first]);
+        at += first;
+        if n > first {
+            copy_from(d.plain[at..at+n-first],d.history[..n-first]);
+            at += n-first;
+        }
+    }
+    if at == end { return; }
+    let src = at-off;
+    while at < end {
+        let n = min(end-at,at-src);
+        copy_from(d.plain[at..at+n],d.plain[src..src+n]);
+        at += n;
+    }
+}
+
 fn compressed(d: Reader&, data: const u8[:]) -> bool {
     var at = read_literals(d,data);
     if at < 0 || at >= data.len { return false; }
@@ -167,13 +197,7 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
         lit_at += n;
         let off = distance(d,code,n==0);
         if off < 1 || off > d.window || off > d.history.len+d.plain.len { return false; }
-        let start = d.plain.len;
-        d.plain.resize(start+len,0);
-        for j in start..start+len {
-            let pos = j-off;
-            if pos < 0 { d.plain[j] = d.history[(d.head+d.history.len+pos)%d.history.len]; }
-            else { d.plain[j] = d.plain[pos]; }
-        }
+        match_bytes(d,off,len);
     }
     if b.pos != 0 || d.plain.len+d.lit.len-lit_at > d.limit { return false; }
     d.plain.append(d.lit[lit_at..]);
@@ -183,9 +207,10 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
 fn remember(d: Reader&) {
     let n = min(d.window-d.history.len,d.plain.len);
     d.history.append(d.plain[..n]);
-    for v in d.plain[n..] {
-        d.history[d.head] = v;
-        d.head += 1;
-        if d.head == d.window { d.head = 0; }
-    }
+    let more = d.plain.len-n;
+    if more == 0 { return; }
+    let first = min(more,d.window-d.head);
+    copy_from(d.history[d.head..d.head+first],d.plain[n..n+first]);
+    if first < more { copy_from(d.history[..more-first],d.plain[n+first..]); }
+    d.head = (d.head+more)%d.window;
 }

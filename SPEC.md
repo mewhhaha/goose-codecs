@@ -367,3 +367,34 @@ with LIMIT in sequence mode. C17 still reports TRAILING for one frame.
 mixed sizes, checksums, single-byte fragmentation, every cut of a second
 frame, cancellation, invalid references across frames, oversized headers,
 skipped payloads, and a stock-verified 9 MiB match in a 16 MiB window.
+
+### C20. DD Zstandard performance and history reconstruction
+
+Run `.venv/bin/python integration/bench_dd.py` in each direct profile.
+Use the C9 DD staging pin and actual HTTP entry. Test buffered
+src/dd_web_runtime.js and streamed wpt/expectations.json from the pinned
+archive. Repeat the JS nine times for a synthetic long-match stress case.
+Stream both encoders on the C18 flush schedule. Compare coded payload
+bytes excluding HTTP framing against Zstd 1.5.7 level 2 with checksum
+and no content size. Decode both outputs with both implementations.
+Fail on mismatches. Record timing only, as hardware and startup dominate
+small responses. Stock times are in-process and exclude HTTP. Candidate
+times include process launch, pipe transfer and, for encoding, DD request
+handling, negotiation and parsing of the returned wire.
+
+For a paired comparison set BASELINE to the absolute path of decode.elf
+built with the same profile at 3aae8a6. Local x86-64 -O2 results below
+used one CPU via taskset. Decode numbers are medians across three runs
+of seven-sample medians on DD-encoded frames.
+
+| Workload | Input bytes | DD bytes | Stock bytes | Prior decode MiB/s | Bulk decode MiB/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Buffered JS | 109657 | 29691 | 31183 | 35.67 | 37.24 |
+| Streamed JSON | 751473 | 41052 | 42021 | 106.28 | 117.70 |
+| Repeated JS | 986913 | 30309 | 31833 | 119.00 | 152.76 |
+
+Keep C17 and C19 limits. Split history reads and writes at the physical
+wrap and expand overlap only from initialized spans. In addition to C17
+stock streams, test_sequence.py checks 44 stock-verified combinations
+of offsets and write cursors in a 1024-byte window. C17's 32 MiB live
+train peaked at 2960 KiB here. This change leaves the encoder unchanged.

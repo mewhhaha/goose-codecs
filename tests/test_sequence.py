@@ -33,13 +33,13 @@ def metadata(data, tag=0):
     return (0x184d2a50+tag).to_bytes(4, "little")+len(data).to_bytes(4, "little")+data
 
 
-def match(distance):
-    # One three-byte sequence, no literals. All three FSE tables are RLE.
+def match(distance, length=3):
+    # One sequence, length 3 through 34, no literals. All three FSE tables are RLE.
     # In this range offset_value = distance + 3. The high bit terminates
     # the reversed bit stream. Its lower bits are the offset extra bits.
     value = distance+3
     width = value.bit_length()-1
-    body = bytes((0, 1, 0x54, 0, width, 0))+value.to_bytes(width//8+1, "little")
+    body = bytes((0, 1, 0x54, 0, width, length-3))+value.to_bytes(width//8+1, "little")
     return block(2, len(body), body)
 
 
@@ -86,6 +86,20 @@ class Sequence(unittest.TestCase):
         sequence(MAGIC+b"\x00\x81", 0, window=64*MIB, rc=7)
         sequence(empty, 0, frames=65537, rc=9)
         sequence(empty, 0, frames=0, rc=9)
+
+    def test_history_wrap_and_overlap(self):
+        # Fill a minimum window, then wrap its write cursor. Read across
+        # the physical split and into newly generated overlapping output.
+        rng = random.Random(8878)
+        for crossing in [1, 13, 501, 1023]:
+            prefix = rng.randbytes(1024+crossing)
+            blocks = block(0, 1024, prefix[:1024], False)
+            blocks += block(0, crossing, prefix[1024:], False)
+            for off in [1, 2, 3, 7, 15, 17, 31, 97, crossing+1, 1023, 1024]:
+                wire = MAGIC+b"\0\0"+blocks+match(off, 33)
+                plain = prefix+(prefix[-off:]*33)[:33]
+                self.assertEqual(stock(wire), plain)
+                self.assertEqual(sequence(wire, len(plain), chunk=7, room=9), plain)
 
     def test_boundary(self):
         # The second frame must not reuse the previous output, tables or

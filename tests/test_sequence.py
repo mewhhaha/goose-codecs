@@ -2,6 +2,8 @@
 import io
 import random
 import subprocess
+import tempfile
+from pathlib import Path
 import unittest
 
 import zstandard as z
@@ -100,6 +102,29 @@ class Sequence(unittest.TestCase):
                 plain = prefix+(prefix[-off:]*33)[:33]
                 self.assertEqual(stock(wire), plain)
                 self.assertEqual(sequence(wire, len(plain), chunk=7, room=9), plain)
+
+    def test_backpressure(self):
+        wire = metadata(b"skip")+z.ZstdCompressor(write_checksum=False).compress(b"hello")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "zstd_pause.goose"
+            source.write_bytes((ROOT / "tests" / source.name).read_bytes())
+            (Path(tmp) / "codecs").symlink_to(ROOT / "src/codecs")
+            subprocess.run(["./build.sh", source], cwd=ROOT, check=True, timeout=180)
+            actual = subprocess.check_output([ROOT / "build/zstd_pause.elf"], input=wire, timeout=3)
+            self.assertEqual(actual, stock(wire))
+
+    def test_no_table_reuse_between_frames(self):
+        # Make each frame's match valid in its own history. Only the
+        # second frame's lack of entropy tables invalidates the stream.
+        prefix = MAGIC+b"\0\0"+block(0, 5, b"ABCDE", False)
+        repeat = block(2, 4, bytes((0, 1, 0xfc, 8)))
+        first = prefix+match(5)
+        ok = first+first
+        self.assertEqual(sequence(ok, 16), stock(ok))
+        bad = first+prefix+repeat
+        with self.assertRaises(z.ZstdError):
+            stock(bad)
+        sequence(bad, 16, rc=2)
 
     def test_boundary(self):
         # The second frame must not reuse the previous output, tables or

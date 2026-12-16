@@ -120,6 +120,11 @@ fn decode(d: zsread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
         d.max_frames > ZS_MAX_FRAMES || d.max_window < 1 || d.max_window > ZS_MAX_WINDOW) { d.error = INVALID; }
     if d.error == 0 && src.len > d.wire_left { d.error = LIMIT; }
     if d.error < 0 { return 0,0,d.error; }
+    // A blocked consumer also pauses metadata disposal. Do not reset
+    // history for a possible next frame until the caller resumes.
+    if dst.len == 0 && (d.phase != ZS_DONE || (src.len > 0 && d.frames < d.max_frames)) {
+        return 0,0,DRAIN;
+    }
     var ip: i64 = 0;
     var op: i64 = 0;
     loop {

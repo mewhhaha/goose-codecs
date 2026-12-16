@@ -418,3 +418,15 @@ in MiB/s changed from 8.12 to 8.67 on buffered JS, 29.52 to 31.53 on
 streamed JSON and 44.77 to 45.06 on repeated JS. The last difference is
 small relative to run variability. All three coded lengths and HTTP bytes
 matched the prior commit. See C20 for process and oracle differences.
+
+### C19 extension. Paused delivery and table isolation
+
+On a valid input slice a zero-length output buffer pauses a partial
+skippable frame. It also prevents advancing past a completed frame into
+a possible next one. Return DRAIN without consuming input. Wire budget
+violations, existing errors and terminal results still take precedence.
+The direct [API probe](tests/zstd_pause.goose) receives a stock payload
+and independently stops at both points. The sequence harness also checks
+a malformed second frame whose offsets have valid local history but whose
+FSE repeat modes would require tables from a previous frame. Require
+both stock and candidate to reject it.

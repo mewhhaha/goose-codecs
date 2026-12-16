@@ -430,3 +430,15 @@ and independently stops at both points. The sequence harness also checks
 a malformed second frame whose offsets have valid local history but whose
 FSE repeat modes would require tables from a previous frame. Require
 both stock and candidate to reject it.
+
+### C22. DD representation delivery
+
+Use [the shared adapter](integration/dd_response.goose) from the C9
+HTTP driver. The caller supplies the response status, headers, body and
+an exclusive delivery channel. A response owns its encoder until final
+delivery or cancellation. A rejected nonfinal write must stop further
+encoding. A capacity failure after headers must abort the response.
+No codec handle crosses an address space. Identity preserves the
+response headers, including DD's Vary policy. The C9 and C20 gates run
+this path with standard output as the sink. Process-worker scheduling
+requires separate evidence.

@@ -11,6 +11,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Exercise bounded Zstandard decode across window wraps, stock flushes and frame sequences.
   Verify direct decoding alongside stock checks on DD and Pen output.
   Measure DD throughput and wire size before changing compression strategy.
+  Test bounded delivery and cancellation across the pinned Scriptw worker boundary.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without
   leaking HTTP policy or project-specific allocation into the codecs. Keep Zstandard

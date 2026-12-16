@@ -1,7 +1,6 @@
 """Opt-in consumer source staging. All edits live in private temporary trees."""
 import hashlib
 from pathlib import Path
-import shutil
 import subprocess
 import tarfile
 
@@ -62,7 +61,8 @@ def dd(stage, *, zstd=True):
             work[work.index("    if job.slot == ENCODE_BODY"):])
     encoder.write_text("import std;\nimport codecs.http;\nimport dd_http;\nimport http_encoding;\n" + job + work)
     entry = src / ("dd_entry.goose" if zstd else "dd_disabled.goose")
-    shutil.copyfile(ROOT / "integration/dd_entry.goose", entry)
+    entry.write_text((ROOT / "integration/dd_response.goose").read_text() +
+                     (ROOT / "integration/dd_entry.goose").read_text())
     return entry
 
 

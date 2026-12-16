@@ -40,6 +40,7 @@ for opt in -O0 -O2; do
     .venv/bin/python tests/test_decode.py
     .venv/bin/python tests/test_brotli.py
     .venv/bin/python tests/test_zstd.py
+    .venv/bin/python tests/test_flush_decode.py
     .venv/bin/python tests/audit.py
     .venv/bin/python tests/live.py
     node tests/reference.mjs
@@ -334,3 +335,12 @@ establish interoperability.
 These tests replay the wire bytes and archived variants. They do not change
 DD's client negotiation, Pen's exporter defaults or the accepted HTTPS
 Content-Encoding set.
+
+### C16 and C17 mixed flush schedules
+
+`tests/test_flush_decode.py` runs seeds 921–1020 independently for each
+pinned stock encoder. Mix empty pushes, runs, repeat references, prose,
+binary noise and irregular flushes. Vary the candidate input and output
+buffer sizes independently, including one-byte input and three-byte drains.
+Both direct profiles must recover the complete byte sequence under exact
+wire and output budgets. C16, C17 and C18 separately require live progress.

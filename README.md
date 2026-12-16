@@ -114,6 +114,10 @@ Import `codecs.stream` and `codecs.decode` for the library.
    as in [the driver](src/decode.goose). For Zstandard (CLI `zstd`) import
    `codecs.zr.blocks` and `codecs.zs_read` and use `zsread::Reader` with
    the same fields. Use one decoder per body.
+   For concatenated Zstandard set `max_frames` above one and optionally raise
+   `max_window` from 8 MiB up to 64 MiB. Try `build/decode.elf zstd-sequence
+   1048576 4194304 16 16777216` for up to 16 frames in a 1 MiB body with
+   4 MiB total output and a 16 MiB window. See [C19](SPEC.md#c19-optional-rfc-8878-frame-sequences-and-wider-windows).
 2. Call `let used, made, rc = codecs::decode(d, src, dst);`. Advance by
    used and consume only dst[..made]. DRAIN requires more output space
    with the unconsumed suffix, even if empty. A zero-length destination

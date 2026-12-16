@@ -8,6 +8,11 @@ root struct Reader {
     wire_left: i64,
     sent: i64 = 0,
     room: i64,
+    // Wire and plaintext budgets cover the whole sequence.
+    max_window: i64 = 8388608,
+    max_frames: i64 = 1,
+    frames: i64 = 0,
+    skip: i64 = 0,
     phase: i64 = 0,
     error: i64 = 0,
     need: i64 = 5,

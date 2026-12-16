@@ -16,7 +16,7 @@ particular stock encoder is unnecessary.
 | C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
 | C8 | Direct Wasm and native x64 execution | `audit.py` traces a fresh build and checks ELF program headers. `reference.mjs` requires identical driver replies from V8 memory64 and wtime AOT. |
 
-Decoding is covered by C14, C16 and C17. No whole-system parity, throughput guarantee or
+Decoding is covered by C14, C16, C17 and C19. No whole-system parity, throughput guarantee or
 support for another native architecture is claimed. Stock tools and test
 decoders may use C. None is a library or executable dependency of the shipped
 encoders.
@@ -40,6 +40,7 @@ for opt in -O0 -O2; do
     .venv/bin/python tests/test_decode.py
     .venv/bin/python tests/test_brotli.py
     .venv/bin/python tests/test_zstd.py
+    .venv/bin/python tests/test_sequence.py
     .venv/bin/python tests/test_flush_decode.py
     .venv/bin/python tests/audit.py
     .venv/bin/python tests/live.py
@@ -288,7 +289,7 @@ dictionary expansion by one word. Account separately for caller buffers.
 
 ### C17. Bounded RFC 8878 decoding
 
-Support a single standard Zstandard frame, including optional content size
+By default support a single standard Zstandard frame, including optional content size
 and low-32 XXH64, raw, RLE and compressed blocks, one or four Huffman
 streams, new and repeated entropy tables and cross-block matches. Reject
 dictionary-ID fields, skippable and concatenated frames, and windows above
@@ -329,7 +330,7 @@ establish interoperability.
 * `integration/test_pen.py` requires byte-for-byte recovery from the ZIP raw
   DEFLATE stream, gzip variant and Brotli variant for both original and
   opt-in Pen exports. Decode with 211-byte reads and 4,093-byte output buffers
-  through the same entry used for C14, C16 and C17. Include the large stdin
+  through the same entry used for C14, C16, C17 and C19. Include the large stdin
   case above the 8 MiB launcher threshold.
 
 These tests replay the wire bytes and archived variants. They do not change
@@ -344,3 +345,25 @@ binary noise and irregular flushes. Vary the candidate input and output
 buffer sizes independently, including one-byte input and three-byte drains.
 Both direct profiles must recover the complete byte sequence under exact
 wire and output budgets. C16, C17 and C18 separately require live progress.
+
+### C19. Optional RFC 8878 frame sequences and wider windows
+
+`zsread::Reader` accepts `max_frames` from 1 through 65536 and `max_window`
+from 1 through 67108864 bytes. Keep C17 defaults for existing callers.
+Above one frame, accept standard frames and the 16 skippable frame IDs in
+any order. Require at least one complete frame. Count metadata against the
+frame and wire budgets and discard its payload as input arrives. Count
+plaintext against one aggregate budget. Limit each advertised window
+before reconstructing any block. Retain the largest history capacity for
+reuse and reset all history, recent offsets, entropy validity and checksum
+state between standard frames. C17 dictionary restrictions still apply.
+
+At a frame boundary return NEED_INPUT while the frame budget permits more
+input. Return END at the cap. Require finish at EOF in both cases.
+A partial next header fails at EOF. Subsequent bytes beyond the cap fail
+with LIMIT in sequence mode. C17 still reports TRAILING for one frame.
+
+`tests/test_sequence.py` uses stock Zstd 1.5.7 streaming across frames,
+mixed sizes, checksums, single-byte fragmentation, every cut of a second
+frame, cancellation, invalid references across frames, oversized headers,
+skipped payloads, and a stock-verified 9 MiB match in a 16 MiB window.

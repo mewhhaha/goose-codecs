@@ -8,8 +8,9 @@ design. Include fixtures, reference implementations and a measurable exit test.
   disposable pinned consumer trees, with bounded output and explicit fallback.
   Prove bounded gzip decoding at the HTTPS worker boundary with independent TLS fixtures.
   Check bounded Brotli decoding against stock and real WOFF2 data.
-  Exercise bounded Zstandard decode across window wraps and stock flushes.
+  Exercise bounded Zstandard decode across window wraps, stock flushes and frame sequences.
   Verify direct decoding alongside stock checks on DD and Pen output.
+  Measure DD throughput and wire size before changing compression strategy.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without
   leaking HTTP policy or project-specific allocation into the codecs. Keep Zstandard

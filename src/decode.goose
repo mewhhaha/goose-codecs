@@ -11,33 +11,38 @@ import codecs.zr.blocks;
 // parameters allow callers to bound wire bytes and plaintext independently.
 fn main() {
     let argv = args();
-    if argv.len < 4 || argv.len > 7 {
+    let sequence = argv.len > 1 && argv[1] == "zstd-sequence";
+    let extra = if sequence { 2 } else { 0 };
+    if argv.len < 4+extra || argv.len > 7+extra {
         write_stderr("decode.elf gzip|raw|zlib|br|zstd max_input max_output [read_size [write_size [cancel_after]]]\n");
+        write_stderr("decode.elf zstd-sequence max_input max_output max_frames max_window [read_size [write_size [cancel_after]]]\n");
         exit(9);
     }
     let kind = if argv[1] == "gzip" { codecs::GZIP } else if argv[1] == "raw" { codecs::RAW }
         else if argv[1] == "zlib" { codecs::ZLIB } else { -1 };
-    var options: i64[5] = [0, 0, 32768, 32768, -1];
+    var options: i64[7] = [0, 0, 1, 8388608, 32768, 32768, -1];
     for i in 2..argv.len {
         let n, ok = parse_int(argv[i]);
         if !ok || n < 0 { exit(9); }
-        options[i-2] = n;
+        let slot = if i < 4 || sequence { i-2 } else { i };
+        options[slot] = n;
     }
-    let chunk = options[2];
-    let room = options[3];
+    let chunk = options[4];
+    let room = options[5];
     if chunk < 1 || chunk > 32768 || room < 1 || room > 32768 { exit(9); }
-    if argv[1] == "zstd" {
-        var zs = zsread::Reader { wire_left: options[0], room: options[1], .. };
-        run(zs,chunk,room,options[4]);
+    if argv[1] == "zstd" || sequence {
+        if options[2] < 1 || options[2] > codecs::ZS_MAX_FRAMES || options[3] < 1 || options[3] > codecs::ZS_MAX_WINDOW { exit(9); }
+        var zs = zsread::Reader { wire_left: options[0], room: options[1], max_window: options[3], max_frames: options[2], .. };
+        run(zs,chunk,room,options[6]);
         return;
     }
     if argv[1] == "br" {
         var br = brread::Reader { wire_left: options[0], room: options[1], .. };
-        run(br,chunk,room,options[4]);
+        run(br,chunk,room,options[6]);
         return;
     }
     var d = codecs::decoder(kind, options[0], options[1]);
-    run(d,chunk,room,options[4]);
+    run(d,chunk,room,options[6]);
 }
 
 fn run<T>(d: T&, chunk: i64, room: i64, stop: i64) {

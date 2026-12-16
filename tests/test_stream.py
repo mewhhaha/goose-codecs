@@ -66,6 +66,17 @@ class StreamTest(unittest.TestCase):
             if op in (b"F", b"E"):
                 self.assertEqual(decoded, expected)
 
+    def test_standard_check_values(self):
+        data = b"123456789"
+        for kind in MODES.values():
+            self.verify(kind, 2, [(b"P", bytes([b])) for b in data] + [(b"E", b"")])
+        gzip = subprocess.check_output([OUT / "encode.elf", "gzip"], input=data)
+        self.assertEqual(gzip[:10], bytes.fromhex("1f 8b 08 00 00 00 00 00 00 ff"))
+        self.assertEqual(gzip[-8:], struct.pack("<II", 0xcbf43926, 9))
+        z = subprocess.check_output([OUT / "encode.elf", "zlib"], input=data)
+        self.assertEqual(int.from_bytes(z[:2], "big") % 31, 0)
+        self.assertEqual(z[-4:], bytes.fromhex("09 1e 01 de"))
+
     def test_streams(self):
         random_bytes = random.Random(7).randbytes(135001)
         ops = [(b"F", b""), (b"P", b""), (b"P", b"a"), (b"F", b""), (b"F", b""),

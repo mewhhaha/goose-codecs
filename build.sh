@@ -6,6 +6,8 @@ if [[ $(uname -sm) != "Linux x86_64" ]]; then
     exit 1
 fi
 
+opt=${GOOSE_OPT:--O2}
+case "$opt" in -O0|-O2) ;; *) echo "GOOSE_OPT must be -O0 or -O2" >&2; exit 2 ;; esac
 mkdir -p build
 stage=$(mktemp -d build/tools.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
@@ -31,6 +33,6 @@ if [[ $# == 0 ]]; then set -- encode; fi
 for target in "$@"; do
     case "$target" in encode|frames) ;; *) echo "unknown target $target" >&2; exit 2 ;; esac
     "$stage/$pkg/bin/goosew" "src/$target.goose" --target wasm-direct \
-        --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 -O2 -o "build/$target.wasm"
+        --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
     "$stage/wtime-aot" "build/$target.wasm" --backend x64 -o "build/$target.elf"
 done

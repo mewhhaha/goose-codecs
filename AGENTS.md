@@ -1,0 +1,31 @@
+# Contributing to goose-codecs
+
+Each plan must state both the immediate result and its place in the long-term
+design. Include fixtures, reference implementations and a measurable exit test.
+
+* **Near term** — test gzip, raw DEFLATE, zlib and Brotli incrementally on
+  goosew direct Wasm → wtime-aot. Prove DD chunk and Pen export behavior against
+  disposable pinned consumer trees, with bounded output and explicit fallback.
+* **Long term** — keep the per-encoder state and wire contracts reusable across
+  consumers. Evolve bounded sink interfaces and format capabilities without
+  leaking HTTP policy or project-specific allocation into the codecs. Add zstd
+  only after RFC 8878 and independent interoperability gates pass.
+
+Ship small verified parts of that architecture. Where a shortcut would duplicate,
+delay or force rework of the durable design, skip it and explain why in the
+change. Update [SPEC.md](SPEC.md), run both profiles, and retain upstream
+licenses and change notices. C-backed oracles stay outside the shipped build.
+Do not change consumer defaults.
+
+This is a greenfield project. Re-architect freely, break internal APIs and
+delete superseded code whenever that reduces long-term effort or maintenance.
+Discard provisional scaffolding and compatibility shims when they no longer
+serve an external contract. Preserve the relevant protocol and codec standards,
+consumer behavior and mandatory direct Goose AOT path. Update the specification,
+tests and consumer fixtures alongside internal changes.
+
+Checkpoint continuously. After each coherent tested increment, commit and
+push directly to main of private mewhhaha/goose-codecs, then compare the remote
+SHA with local HEAD. Preserve the local commit and promptly report a blocked
+push. Never force-push, overwrite others' work, publish private data or
+secrets, or push to DD, Pen or wtime.

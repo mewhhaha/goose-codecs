@@ -1,0 +1,28 @@
+name: Streaming codecs
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  direct:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: ['-O0', '-O2']
+    env:
+      GOOSE_OPT: ${{ matrix.opt }}
+      GOOSEW_DAEMON: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - run: sudo apt-get update && sudo apt-get install -y strace
+      - run: python3 -m venv .venv && .venv/bin/python -m pip install -r tests/requirements.txt
+      - run: .venv/bin/python tests/test_stream.py
+      - run: .venv/bin/python tests/audit.py
+      - run: .venv/bin/python tests/live.py
+      - run: node tests/reference.mjs

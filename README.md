@@ -1,5 +1,6 @@
 # goose-codecs
 
+See [the format contract, CI gates and benchmarks](SPEC.md).
 Streaming Goose encoders for gzip, raw DEFLATE, zlib and Brotli. No C codec,
 FFI handles or native compression library is needed by the program.
 

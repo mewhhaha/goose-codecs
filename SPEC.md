@@ -1,0 +1,81 @@
+# Encoding contract and release gates
+
+The external contracts are the wire formats and the consumer behavior below.
+Internal APIs may change under [AGENTS.md](AGENTS.md). Output must decode
+exactly. Except for defined headers and check values, byte identity with a
+particular stock encoder is unnecessary.
+
+| ID | Requirement | Required evidence |
+| --- | --- | --- |
+| C1 | [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) raw DEFLATE, levels -2 through 9, stored/fixed/dynamic blocks, 32 KiB history, sync flush and a final block | `test_streams` and `test_block_boundaries` decode every level and check each flushed prefix and precise EOF. |
+| C2 | [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) zlib framing for HTTP deflate. CM=8, CINFO=7, FDICT clear, FCHECK and big-endian Adler-32. | C1 plus `test_standard_check_values` using 123456789. |
+| C3 | [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) one gzip member, MTIME=0, no optional fields, OS=255, little-endian CRC32 and ISIZE modulo 2^32. | C1 plus `test_standard_check_values`. Inputs over 4 GiB remain unverified. |
+| C4 | [RFC 7932](https://www.rfc-editor.org/rfc/rfc7932) Brotli with WBITS=16, compressed and stored blocks, byte-aligned metadata flush and an empty final block. | `test_streams`, `test_cli` and `test_block_boundaries` use the independent Brotli decoder. No dictionary or quality control. |
+| C5 | [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878) Zstandard | **Unsupported**. Never select codec 2 until a Goose implementation passes stock frame, window, checksum and streaming interoperability. |
+| C6 | Each push consumes the complete input. No output overwrite, no retained input slices. Flush exposes all prior input before EOF. Finish is idempotent. Reject invalid configurations and operations after finish. | `frames.goose` checks the prefix sentinel. `test_empty_and_closed`, `test_invalid_configuration`, `live.py` and `test_streams` check errors and boundaries. |
+| C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
+| C8 | Direct Wasm and native x64 execution | `audit.py` traces a fresh build and checks ELF program headers. `reference.mjs` requires identical driver replies from V8 memory64 and wtime AOT. |
+
+Only encoding is implemented. No whole-system parity, throughput guarantee or
+support for another native architecture is claimed. Stock tools and test
+decoders may use C. None is a library or executable dependency of the shipped
+encoders.
+
+## Required harness
+
+Run from the root with Linux x86-64, Python 3.12+, Node **24.22.3**, strace
+and the [README build prerequisites](README.md). [build.sh](build.sh) checks
+both download digests, requires goosew v2026.6-2 direct memory64 Wasm and uses
+wtime-aot v0.14.0 x64. No alternative compiler is selected. Audit traces child
+processes and native source/object opens and requires static ELF headers.
+It does not audit the prebuilt tools' implementation.
+
+```sh
+set -e
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tests/requirements.txt
+for opt in -O0 -O2; do
+    export GOOSE_OPT="$opt" GOOSEW_DAEMON=0
+    .venv/bin/python tests/test_stream.py
+    .venv/bin/python tests/audit.py
+    .venv/bin/python tests/live.py
+    node tests/reference.mjs
+done
+```
+
+No required command may be skipped. The pinned Node distribution supplies
+zlib 1.3.2.1-motley-285e94b and Brotli 1.2.1 encode/decode oracles. Python's
+zlib and Brotli 1.2.0 check incremental decoding independently. Deterministic
+generators create fixtures in memory, including empty streams, single-byte
+pushes, empty flushes, random data and 64 KiB boundaries.
+
+## Baseline
+
+Linux 6.18 x64, Debian 13, AMD EPYC 9V74. Traced builds of both programs with
+downloaded archives and fresh tool directories took 0.72 s at -O0 and 0.77 s
+at -O2. Peak resident memory in C7 at -O2 was 1,048–3,016 KiB. Median of three
+optimized runs, compressed/input ratio and input MiB/s below. The Goose
+measurement includes launching the native filter and pipes. Stock Node calls
+are in-process with level 2 or Brotli quality 3, lgwin 20. These are end-to-end
+comparisons with different overhead and window settings.
+
+| Mode | Repeated JSON Goose / stock ratio | JSON MiB/s Goose / stock | Seeded noise MiB/s Goose / stock |
+| --- | --- | --- | --- |
+| gzip | .00632 / .00632 | 202 / 1283 | 30 / 51 |
+| raw | .00632 / .00632 | 242 / 1896 | 31 / 44 |
+| zlib | .00632 / .00632 | 206 / 1750 | 28 / 51 |
+| br | .01160 / .0000194 | 156 / 967 | 29 / 481 |
+
+The synthetic JSON repeats a short line. Brotli rebuilds prefix trees and
+history every block and has a substantial ratio gap here. Random input expands
+slightly for all formats. Keep representation selection and fallback in the
+consumer.
+
+## Consumer acceptance gates
+
+DD ca6dff2 requires one encoder per response, flush per non-final job, bounded
+output, and explicit failure on overflow. Exclude unavailable encoders before
+negotiation. Allow identity only if permitted. Never change encoding midstream.
+Pen 0769b24 shares raw DEFLATE between ZIP and gzip, uses deterministic gzip
+framing, and publishes sidecars only when they save at least 10 percent.
+Consumer integration and fallback are separate gates, pending pinned tests.

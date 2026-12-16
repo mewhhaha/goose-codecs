@@ -1,0 +1,72 @@
+namespace codecs;
+
+import std;
+import binary;
+import codecs.deflate;
+import codecs.support;
+
+// One match history per stream, independent of the wire framing.
+const RAW: i64 = 0;
+const GZIP: i64 = 3;
+const ZLIB: i64 = 4;
+const INVALID: i64 = -9;
+
+struct Encoder {
+    kind: i64,
+    writer: codecdf::Deflate,
+    checksum: u32,
+    started: bool = false,
+    finished: bool = false,
+}
+
+fn encoder(kind: i64, level: i64 = 2) -> Encoder {
+    return Encoder {
+        kind: kind,
+        writer: codecdf::deflate_writer(level),
+        checksum: if kind == ZLIB { 1 } else { 0 },
+    };
+}
+
+fn begin(e: Encoder&, out: u8[>..]&) -> bool {
+    if e.finished || e.writer.err != 0 { return false; }
+    if e.started { return true; }
+    let level = e.writer.level;
+    if e.kind == GZIP {
+        // No optional fields, timestamp zero, OS unknown.
+        let xfl: u8 = if level == 9 { 2 } else if level == 1 { 4 } else { 0 };
+        out.append([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, xfl, 255]);
+    } else if e.kind == ZLIB {
+        // CM=8, CINFO=7. Precomputed FCHECK for each of the four FLEVELs.
+        out.push(0x78);
+        out.push(if level <= 1 { 0x01 } else if level <= 5 { 0x5e } else if level == 6 { 0x9c } else { 0xda });
+    } else if e.kind != RAW { return false; }
+    e.started = true;
+    return true;
+}
+
+fn push(e: Encoder&, data: const u8[:], out: u8[>..]&) -> i64 {
+    if !begin(e, out) { return INVALID; }
+    if e.kind == GZIP { e.checksum = codecdf::crc32_update(e.checksum, data); }
+    if e.kind == ZLIB { e.checksum = codecdf::adler32_update(e.checksum, data); }
+    return codecdf::deflate_write(e.writer, data, out);
+}
+
+fn flush(e: Encoder&, out: u8[>..]&) -> i64 {
+    if !begin(e, out) { return INVALID; }
+    return codecdf::deflate_flush(e.writer, out);
+}
+
+fn finish(e: Encoder&, out: u8[>..]&) -> i64 {
+    if e.finished { return 0; }
+    if !begin(e, out) { return INVALID; }
+    let rc = codecdf::deflate_close(e.writer, out);
+    if rc != 0 { return rc; }
+    if e.kind == GZIP {
+        binary::write_u32le(out, e.checksum);
+        binary::write_u32le(out, e.writer.total_in as! u32);
+    } else if e.kind == ZLIB {
+        binary::write_u32be(out, e.checksum);
+    }
+    e.finished = true;
+    return 0;
+}

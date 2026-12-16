@@ -58,3 +58,51 @@ def dd(stage):
     entry = src / "dd_entry.goose"
     shutil.copyfile(ROOT / "integration/dd_entry.goose", entry)
     return entry
+
+
+PEN = "0769b2421d0edd7bcc9ddb605de59efc80295119"
+PEN_FILES = {
+    "web_export": "81410eefcb9151ddf1d70859d7f1a90a3155016c52bab13302e88ad80f8d1722",
+    "web_zip": "d1c1d8d05707e21a0d6b41b8fdfffea43ccac2148ac7c3668897efaa7fc7f002",
+    "png": "6b5345f0b3d320f428afce6974751483aae82282df83e870a8849ee851245f00",
+    "sha256": "ad6cab77e8184df7d7c4520f7af6fad8170f7b4f1ef9c5b49587afb0528b9d57",
+    "deflate": "c10d96f1729846b3f756115d4fab0b61e92ee04883b9c3204507e46d57369f79",
+    "brotli": "56fd164a9d62e347f89a2e37d1cde938eccc0a0384f8f2dcd4d8887585a23eb9",
+}
+
+
+def pen(stage):
+    """Build the same site_file and ZIP writer with original and shared codecs."""
+    base = f"https://raw.githubusercontent.com/mewhhaha/pen/{PEN}/pen-goose/src"
+    tree = {k: download(f"{base}/{k}.goose", digest).read_text() for k, digest in PEN_FILES.items()}
+    (stage / "sha256.goose").write_text(tree["sha256"])
+    (stage / "codecs").symlink_to(ROOT / "src/codecs")
+    export, zipfile, png = tree["web_export"], tree["web_zip"], tree["png"]
+    common = (ROOT / "integration/pen_entry.goose").read_text()
+    common += png[png.index("fn crc32_update"):png.index("fn png_write_chunk")]
+    common += zipfile[zipfile.index("root struct WebZip"):zipfile.index("fn zip_open")]
+    common += zipfile[zipfile.index("fn zip_write"):]
+    common += export[export.index("root struct SiteHash"):export.index("fn prepare_site")]
+    original = stage / "pen_original.goose"
+    df, br = tree["deflate"], tree["brotli"]
+    tables = "\n".join(line for line in png.splitlines() if line.startswith(("const LEN_", "const DIST_")))
+    original.write_text(common + tables + "\n" + df[df.index("struct DeflateBits"):df.index("fn zlib_deflate")]
+                        + br[br.index("struct BrSymbol"):])
+
+    shared = stage / "pen_shared.goose"
+    for before, after in [
+        ("deflate_fixed(bytes,packed);",
+         "var small = codecs::encoder(codecs::RAW);\n"
+         "    if codecs::push(small,bytes,packed) != 0 || codecs::finish(small,packed) != 0 { return false; }"),
+        ("var bits = DeflateBits {};", "var bits = codecs::encoder(codecs::RAW);"),
+        ("var br_bits = DeflateBits {};", "var br_bits = codecs::Brotli {};"),
+        ("deflate_block(bytes,packed,bits,final);",
+         "if codecs::push(bits,bytes,packed) != 0 || (final && codecs::finish(bits,packed) != 0) { return false; }"),
+        ("brotli_block(bytes,packed,br_bits,first,final);",
+         "if codecs::push(br_bits,bytes,packed) != 0 || (final && codecs::finish(br_bits,packed) != 0) { return false; }"),
+    ]:
+        if common.count(before) != 1:
+            raise ValueError(f"unexpected Pen source for {before}")
+        common = common.replace(before, after)
+    shared.write_text("import codecs.stream;\nimport codecs.brotli;\n" + common)
+    return original, shared

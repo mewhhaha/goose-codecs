@@ -86,3 +86,7 @@ test-only dependencies.
 For the opt-in [DD integration](SPEC.md#c9-dd-response-coding), run
 `.venv/bin/python integration/test_dd.py`. This tests the typed streaming
 adapter in a staged consumer source tree without changing DD defaults.
+
+For the opt-in [Pen comparison](SPEC.md#c10-pen-web-export), run
+`.venv/bin/python integration/test_pen.py`. Both variants use real ZIP and
+sidecar files in a temporary directory, including a streamed 9.1 MB asset.

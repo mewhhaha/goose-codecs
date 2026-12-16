@@ -78,7 +78,7 @@ output, and explicit failure on overflow. Exclude unavailable encoders before
 negotiation. Allow identity only if permitted. Never change encoding midstream.
 Pen 0769b24 shares raw DEFLATE between ZIP and gzip, uses deterministic gzip
 framing, and publishes sidecars only when they save at least 10 percent.
-DD integration is covered below. Pen export remains a separate gate.
+Both opt-in integrations are covered below.
 
 ### C9. DD response coding
 
@@ -98,3 +98,28 @@ midstream abort with no successful terminal chunk. The driver models identity
 and 406 handling when selection yields no codec. The encoded chunk and buffered
 branches run DD's own encode_work. Independent decoders must see the precise
 input after each chunk, including a chunk larger than the Brotli block.
+
+### C10. Pen web export
+
+Run `.venv/bin/python integration/test_pen.py`. The pinned files from
+[Pen 0769b24](https://github.com/mewhhaha/pen/tree/0769b2421d0edd7bcc9ddb605de59efc80295119/pen-goose/src)
+are individually hash-verified. The staging helper compiles Pen's site_file
+and ZIP writer twice in an isolated tree. One uses Pen's original block
+writers and the other opts into shared raw DEFLATE and Brotli. Both run as
+native ELFs with a disposable directory grant. No consumer defaults change.
+
+Fixtures include empty, 1,023- and 1,024-byte assets, seeded noise and a
+9,100,000-byte streamed package. Check ZIP entries and CRCs with zipfile,
+gzip and Brotli with independent decoders, exact reuse of the ZIP DEFLATE
+payload inside gzip, deterministic shared output and the 10% savings rule.
+A truncated package must fail without a success listing. The test supplies
+sequential 1 MiB blocks through stdin in place of Pen's launcher IPC. It
+does not exercise the entire editor, web build, signing or publishing steps,
+or sidecar copies above 8 MiB.
+
+In one optimized run the large synthetic asset exported in 0.225 s with
+Pen's original writers (197,688 ZIP bytes), and 0.232–0.246 s with the
+shared library (203,565 bytes). Each measurement includes the native process,
+pipes and actual file I/O. Both selected br and gz, and both declined sidecars
+for the 180,000-byte random input. This sample does not justify changing
+Pen's default.

@@ -27,3 +27,4 @@ jobs:
       - run: .venv/bin/python tests/live.py
       - run: node tests/reference.mjs
       - run: .venv/bin/python integration/test_dd.py
+      - run: .venv/bin/python integration/test_pen.py

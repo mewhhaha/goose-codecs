@@ -16,6 +16,42 @@ and open release checks.
 
 ### Streaming gzip against native stock DD
 
+**C60 release beat stock DD in two-client throughput and p95 in all
+three runs.** Across equal request counts, release served 165.87 vs
+150.82 requests/s, a 10% lead. Fast lost, at 120.07 vs 151.93. The
+previous Goose version reached 164.87 in release and 140.42 in fast.
+The change improved release p95 over that version in all three trials,
+with a margin of just 0.077 ms in B.
+
+The [C60 comparison](SPEC.md#c60--single-piece-owner-output-and-literal-pairs)
+replayed the same public DD request on two logical CPUs with two clients.
+Each arm served 240 checked responses per run. Each response held
+256 KiB before level-two gzip, with eight sync flushes and a finish.
+Both Goose versions emitted **identical bytes**. Stock differed only
+in the gzip OS byte. Each writer still uses a 256 KiB match filter.
+The worker now writes small pieces directly to the result buffer.
+
+![Two-client gzip p95, Goose versus stock DD. -O0 · Run A 19.686 versus 14.618 ms. -O0 · Run B 28.617 versus 19.783 ms. -O0 · Run C 17.205 versus 15.032 ms. -O2 · Run A 14.143 versus 16.009 ms. -O2 · Run B 13.443 versus 14.794 ms. -O2 · Run C 14.099 versus 18.686 ms.](docs/benchmarks/dd-gzip-p95.svg)
+
+Each cell lists **C60 / C59 / native stock DD**. Latencies are per
+response. Request rates include both clients.
+
+| Build | Run | p50 (ms) | p95 (ms) | Requests/s |
+|---|---|---:|---:|---:|
+| `-O0` | A | 13.498 / 11.471 / 11.333 | 19.686 / 16.467 / 14.618 | 133.416 / 156.867 / 159.97 |
+| `-O0` | B | 17.877 / 15.203 / 12.504 | 28.617 / 22.771 / 19.783 | 95.764 / 118.38 / 138.575 |
+| `-O0` | C | 13.45 / 12.648 / 11.683 | 17.205 / 16.136 / 15.032 | 141.87 / 152.861 / 159.281 |
+| `-O2` | A | 11.206 / 11.727 / 12.153 | 14.143 / 16.221 / 16.009 | 165.016 / 158.465 / 145.147 |
+| `-O2` | B | 10.628 / 10.59 / 11.789 | 13.443 / 13.52 / 14.794 | 172.254 / 170.464 / 159.342 |
+| `-O2` | C | 11.179 / 11.491 / 12.397 | 14.099 / 14.876 / 18.686 | 160.74 / 166.142 / 148.688 |
+
+The [raw results](C60.tsv) also include one client, identity responses,
+CPU and wire digests. The [reproduction notes](SPEC.md#c60-results)
+pin the implementation, both stock builds and all tools. These trials
+measure end-to-end HTTP service on a shared host.
+
+#### C59 · Previous comparison
+
 **Release beat native stock DD on throughput with one and two clients
 in all three runs.** With two clients it served 145.51 versus 124.55
 requests/s overall, a 16.8% gain. Median latency was lower in each run,

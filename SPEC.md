@@ -2162,3 +2162,57 @@ Use `tests/profile_gzip.py --c59` and the C47 HTTP command with
 Fetch commit `d411cd43dd67203d1082506ceb5a2e69d4bbfaf6` in the local
 history first. The harness stages its own DD adapter as well as its
 codec sources to preserve the original comparison.
+
+### C60 results
+
+Run from `578d707622995b8b4593ae70a1faaecf3dc60570`. Use C47's
+digest-checked native DD `66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619`
+and fixture builder `38ab9ebcaff9c8696d4026b0a59167ed4518f2dcd498faa689808e5cb3a86179`,
+C52 scheduling, the locked direct tools and pinned restored selector.
+On this shared AMD EPYC 9V74, CPUs 0,1 ran fast and 2,3 ran release.
+Background builds and other tests sometimes overlapped. Use both
+profiles, repeating the series three times with the same CPU assignment.
+
+```bash
+export GOOSEW_DAEMON=0
+for opt in -O0 -O2; do
+  export GOOSE_OPT=$opt
+  cpus=0,1
+  if [ "$opt" = -O2 ]; then cpus=2,3; fi
+  taskset -c "${cpus%,*}" python3 tests/profile_gzip.py --c59 || exit 1
+  for run in A B C; do
+    taskset -c "$cpus" python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite \
+      "$STOCK_DD" --native-stock "$NATIVE_STOCK" --series --c59 || exit 1
+  done
+done
+```
+
+[C60.tsv](C60.tsv) labels the candidate restored, the previous version
+d411cd4 and independent stock DD stock. The prior arm stages its original
+worker adapter. One-client release rates were 118.71, 121.16 and
+104.38 requests/s respectively, combining equal counts as in C59. The
+[README](README.md#streaming-gzip-against-native-stock-dd) shows all
+two-client gzip trials. C60 lost to C59 on two-client release rate
+in C. Aggregate two-client identity throughput also trailed stock at
+566.70 vs 589.93 requests/s in release and 504.10 vs 508.92 in fast.
+No single-client or identity results contribute to the two-client
+gzip figures. Pressure and host scheduling affect these tails.
+
+For the isolated direct encoder, compare the same 17 output lengths,
+exact wire and stock-decodable prefixes on every run. The table shows
+medians over 65 paired trials after five warmups. Values are ms per
+response. Match includes token generation and excludes block writing.
+
+| Build | Version | Total | Match | Block | Fill | CRC |
+|---|---|---:|---:|---:|---:|---:|
+| Fast | C59 | 2.538 | 2.009 | 0.252 | 0.010 | 0.224 |
+| Fast | C60 | 3.112 | 2.584 | 0.259 | 0.010 | 0.229 |
+| Release | C59 | 2.553 | 2.031 | 0.248 | 0.010 | 0.211 |
+| Release | C60 | 2.412 | 1.888 | 0.250 | 0.010 | 0.223 |
+
+The match loop won 48/65 release trials and 4/65 fast. The latter is
+a regression. Do not extrapolate the release result to the fast build.
+The standalone 32 MiB live gzip test peaked at 2552 KiB fast and 4688
+KiB release. Those figures include the process and exclude the DD pool.
+Both clean local workflow replays passed, plus the paired owner checks.
+Private gates omitted by the default workflow remain separate.

@@ -17,9 +17,12 @@ and open release checks.
 ### Streaming gzip against native stock DD
 
 **Release beat native stock DD on throughput with one and two clients
-in both runs.** With two clients, release also had lower median latency
-in both runs. Its p95 was lower only in run A. Fast still trailed on
-throughput. The encoder now skips impossible match searches and sorts
+in all three runs.** With two clients it served 145.51 versus 124.55
+requests/s overall, a 16.8% gain. Median latency was lower in each run,
+but p95 was lower only in A. Fast trailed stock with two clients in all
+three runs.
+
+The encoder now skips impossible match searches and sorts
 dense Huffman counts in linear time. It uses 256 KiB more per resident
 DEFLATE writer.
 
@@ -30,29 +33,34 @@ with eight flushes turned 262,144 source bytes into 262,284 bytes on both
 paths. Only the gzip OS byte differed from stock. The prior Goose and new
 Goose streams were byte-identical. Stock decoding recovered the same body.
 
-![Pooled gzip throughput for Goose and stock DD. With two clients, release reached 137.74 versus 116.38 requests per second, and fast reached 100.06 versus 115.13.](docs/benchmarks/dd-gzip.svg)
+![Pooled gzip throughput for Goose and stock DD. With two clients, release reached 145.51 versus 124.55 requests per second, and fast reached 112.65 versus 126.65.](docs/benchmarks/dd-gzip.svg)
 
 Each pair shows **Goose / stock DD**. The graph combines equal request
-counts from runs A and B by dividing total requests by total elapsed
+counts from runs A, B and C by dividing total requests by total elapsed
 time. The table keeps latency percentiles separate.
 
 | Build | Clients | Run | p50 (ms) | p95 (ms) | Requests/s |
 |---|---:|---|---:|---:|---:|
 | `-O0` | 1 | A | 11.753 / 11.15 | 19.153 / 18.386 | 74.033 / 77.011 |
 | `-O0` | 1 | B | 11.651 / 10.436 | 15.253 / 20.783 | 80.773 / 85.766 |
+| `-O0` | 1 | C | 8.486 / 9.065 | 10.639 / 11.134 | 108.817 / 106.742 |
 | `-O0` | 2 | A | 15.887 / 13.299 | 25.977 / 18.714 | 104.999 / 131.045 |
 | `-O0` | 2 | B | 15.319 / 13.838 | 43.03 / 40.696 | 95.57 / 102.66 |
+| `-O0` | 2 | C | 12.937 / 12.121 | 15.395 / 15.238 | 150.5 / 158.364 |
 | `-O2` | 1 | A | 8.953 / 9.649 | 14.369 / 13.747 | 99.787 / 80.633 |
 | `-O2` | 1 | B | 8.06 / 9.003 | 13.788 / 12.443 | 115.537 / 95.696 |
+| `-O2` | 1 | C | 7.466 / 9.243 | 10.727 / 13.581 | 123.165 / 98.357 |
 | `-O2` | 2 | A | 11.73 / 12.695 | 17.019 / 19.405 | 158.325 / 125.666 |
 | `-O2` | 2 | B | 13.739 / 17.298 | 24.222 / 22.81 | 121.89 / 108.376 |
+| `-O2` | 2 | C | 11.455 / 12.426 | 15.155 / 14.744 | 164.029 / 144.889 |
 
 The [full results](C59.tsv) include the initial C58 reproduction, the
 prior encoder as a rotating control, CPU time, identity traffic and wire
 digests. Each run pooled five cohorts of 24 requests per client and
 server. Rates include guest execution, queues and HTTP delivery. They
 exclude TLS, deployment and restart. Other work shared the machine,
-including one release CPU in run B. Treat the two runs as observations,
+including one release CPU in run B. Run C followed the other local
+workflows. Treat the three runs as observations,
 without a guarantee of tail latency or sustained capacity.
 
 ### Encoded size against stock Node.js codecs
@@ -61,7 +69,9 @@ This separate test encodes the **109,657-byte DD JavaScript runtime**
 as one file without intermediate flushes. Both Goose builds produced the
 same lengths. On this file Goose Brotli and Zstandard produced smaller
 outputs than Node.js, while the three DEFLATE formats produced larger
-ones. File size alone says nothing about encoder speed.
+ones. File size alone says nothing about encoder speed. The reference
+script includes process startup and pipes for the Goose ELF while Node.js
+encodes in process, so only file sizes are compared here.
 
 ![Encoded bytes for the same JavaScript file. Goose Brotli used 27,879 bytes versus 29,412 for Node.js. Goose Zstandard used 29,691 versus 31,197. Each DEFLATE format used 454 more bytes.](docs/benchmarks/dd-js-size.svg)
 
@@ -91,7 +101,7 @@ The restored route uses Linux `5e710baf615d9a952e5b0ee79dc5b69b424b8e49`
 and SQLite `dbe93e56f897e47c2c8084ce982a833032fb070b`.
 
 ```sh
-for opt in -O2 -O0 -O2 -O0; do
+for opt in -O2 -O0 -O2 -O0 -O2 -O0; do
   cpus=0,1
   if [ "$opt" = -O2 ]; then cpus=2,3; fi
   GOOSEW_DAEMON=0 GOOSE_OPT="$opt" taskset -c "$cpus" python3 integration/bench_gzip.py \

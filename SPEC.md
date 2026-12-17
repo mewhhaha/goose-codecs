@@ -2096,26 +2096,29 @@ Require the same 17 output lengths and all gzip bytes on every trial.
 
 ### C59 matched HTTP evidence
 
-[C59.tsv](C59.tsv) records three series per profile on the shared AMD
+[C59.tsv](C59.tsv) records four series per profile on the shared AMD
 EPYC 9V74 host. `baseline` is the C58 restored code at 9f9678e with the
-original df9b396 control and added p50 reporting. A and B use
+original df9b396 control and added p50 reporting. A, B and C use
 `52e0bb6d186557bfcf2154f1c17a971ec4a5f43e` with the C58 code as the
 rotating control. `restored` denotes the candidate for each series.
 The stock binary, route, DD revision, CPU affinity, level and checks
 are unchanged from C58. Within each profile, compare rows from the
 same run. The two profiles ran on CPUs 0–1 and 2–3 respectively.
 Other tasks shared the host, including a build on CPU 3 in B.
-No server gets an exclusive timing claim.
+Run C followed the other local workflows on the shared machine.
 
 Two-client release throughput exceeded native stock by 26.0% and 12.5%
 in A and B. Release p95 improved by 2.386 ms in A and regressed by
-1.412 ms in B. Both edit-profile runs lost to stock on throughput and
-p95, though the new encoder improved throughput over the previous code
-in both. See the [README](README.md#streaming-gzip-against-native-stock-dd)
+1.412 ms in B. Run C recorded 164.029 versus 144.889 requests/s and
+p95 of 15.155 versus 14.744 ms. All three two-client edit-profile runs
+lost to stock on throughput and p95, though the new encoder improved
+throughput over the previous code in each. Fast narrowly beat stock with
+one client in C only. See the [README](README.md#streaming-gzip-against-native-stock-dd)
 for each comparison. The chart uses the harmonic mean of equal-sized
 series using rates reported to three decimals. The one-file DD-JS sizes
 were also rechecked against stock Node.js in both builds. They did not
-change. Encoding that file still trails the stock libraries in speed.
+change. That timing includes process startup and pipes for Goose versus an
+in-process reference. It does not isolate codec speed.
 
 Both local direct workflow replays from clean archives passed their
 default jobs, including the detached package and staged DD and Pen tests.

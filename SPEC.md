@@ -461,7 +461,7 @@ Audit both builds and artifacts using tests/audit.py.
 ### C24. Two process workers and cancellation
 
 With a separate private goose-linux clone containing
-`3d2a742e0afb2fb75d0a230410420bb6f2d08376`, run from this repo:
+`810669c078226b2a45bd99a95ae6843781329200`, run from this repo:
 
 ```sh
 for opt in -O0 -O2; do
@@ -844,3 +844,88 @@ cold audited builds took 9.57 and 16.29 seconds. The optimized binary
 used 21,051,271 bytes of direct Wasm and a 55,068,775 byte static ELF.
 Those results cover a trusted offline backup with the constrained
 L25 configuration and the interpreted guest path.
+
+### C33. Attributing restored DD response cost
+
+Use the C32 inputs and tools. The Linux checkout must also contain
+`3d2a742e0afb2fb75d0a230410420bb6f2d08376` for the explicit pre-L28
+comparison. Both builds use the same codecs, the same DD revision,
+a stock-created control snapshot and the original DD route restore.
+Repeat with -O0 and -O2 on the same available CPUs.
+
+```sh
+export GOOSEW_DAEMON=0 GOOSE_OPT=-O2
+set -- ../goose-linux ../goose-sqlite /path/to/stock/dd_server
+taskset -c 0,1 python3 integration/profile_restored.py --baseline "$@"
+taskset -c 0,1 python3 integration/profile_restored.py "$@"
+taskset -c 0,1 python3 integration/bench_guest_stream.py "$1" --restored "$2" --oracle "$3"
+```
+
+The profile instruments only the staged host and keeps the wire
+protocol intact. Every mode starts a fresh process, with a cold
+request, three warm serial requests and two pairs of simultaneous
+requests. The first pair includes the second lane's cold start.
+Consume and independently verify all eight 32 KiB response chunks per
+request. Check ten Scriptw exchanges, nine segment installs and nine
+encoder jobs per coded response including finish. Abort on unmatched
+events, extra initializations on warm serial requests or wrong bytes.
+The baseline must initialize three times on the warm path.
+
+Mean milliseconds per request use a common monotonic clock across
+processes. Step time includes callbacks and initialization, excludes
+suspension and is distinct from installing the saved segment. Permit
+time measures the wait to resume execution. Transfer time covers
+submission to worker acceptance and publication to consumer dispatch,
+including scheduling, packet handling, setup and wakeup delays. It
+does not isolate copy bandwidth. Codec time covers encode_work alone.
+Report main-loop poll time clipped to batch activity once per batch.
+Worker intervals overlap polling and each other, so do not sum these
+figures. Trace writes add overhead. Use the uninstrumented C30 method
+with `--restored` for throughput. The stock side deploys identical JS
+through its control API. C32 and the uninstrumented comparison still
+check slow clients, producer faults and cancellation outside timing.
+Required restored CI runs the current profile and the matched comparison.
+The historical comparison is manual. No default CI access to siblings.
+
+#### Local C33 sample
+
+Linux x86-64, shared runner, two-CPU affinity. Warm serial -O2
+instrumented means in milliseconds, with the old and current Linux pin.
+
+| Coding | Old total | Old init | Current total | Current steps | Transfer | Encoder |
+|---|---:|---:|---:|---:|---:|---:|
+| identity | 484.22 | 258.13 | 186.28 | 179.30 | 1.58 | 0 |
+| gzip | 436.77 | 244.63 | 204.35 | 188.98 | 2.74 | 7.83 |
+| deflate | 471.04 | 261.13 | 191.78 | 170.48 | 4.79 | 10.13 |
+| br | 432.20 | 240.83 | 213.15 | 191.81 | 6.50 | 8.59 |
+| zstd | 422.26 | 237.56 | 203.27 | 188.79 | 4.77 | 2.59 |
+
+The old host reinitialized the JS runtime after every growth of guest
+memory. L28 restores the approved snapshot of private dense memory.
+Warm initialization counts fell from three to zero in every row.
+Serial segment install and permit waits each averaged under 0.2 ms.
+Identity spent 553 ms in poll across three warm requests, overlapping
+538 ms of steps. Paired identity spent 254 ms/request waiting for the
+single executor and 247 ms stepping, including one new lane startup.
+Changing polling cadence or expanding encoder history would leave that
+contention in place. The next target is the suspendable guest path,
+with the same one-permit policy and cancellation behavior.
+
+The independent uninstrumented -O2 run used guest SHA-256
+`98e7f4fe37ef53c2e2a89b177b4487ba167d35a0ac5c7c9eabd2131931c63a32`
+and input `2cde4453e6a40a1533678fddce489a730e9194f9400d2473aa84e16f59df8f8f`.
+Stock / staged measurements use decoded throughput and coded payload bytes.
+
+| Coding | Bytes | MiB/s | First chunk ms | p50 ms | p95 ms |
+|---|---:|---:|---:|---:|---:|
+| identity | 262144 / 262144 | 1.51 / 1.27 | 229 / 89 | 318 / 359 | 369 / 697 |
+| gzip | 74622 / 74151 | 1.49 / 1.42 | 226 / 94 | 330 / 342 | 444 / 916 |
+| deflate | 74610 / 74139 | 1.62 / 1.26 | 217 / 94 | 311 / 353 | 350 / 600 |
+| br | 9421 / 9057 | 1.61 / 1.43 | 217 / 91 | 316 / 335 | 376 / 621 |
+| zstd | 9968 / 9532 | 1.62 / 1.49 | 218 / 92 | 313 / 331 | 436 / 585 |
+
+Both profiles completed 100 staged requests with 90 parallel observations.
+The -O0 candidate measured 1.57–1.67 MiB/s. These small samples are
+sensitive to scheduling. With 18 timed requests per mode p95 is the
+maximum. The optimized run still shows a tail latency gap. Earlier C30
+and C31 measurements predate L28 and used the in-memory route.

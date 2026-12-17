@@ -149,3 +149,7 @@ slow sockets, resets and concurrent timeouts. See C29 in SPEC.md.
 The [restored stream test](integration/test_restored.py) combines stock DD
 activation and rollback with direct SQLite snapshot restore and all five
 negotiated modes. See C32 in SPEC.md for its three required inputs.
+
+For restored DD workloads see [the profile](integration/profile_restored.py)
+and [the stock comparison](integration/bench_guest_stream.py) with
+`--restored`. C33 in SPEC.md defines the timing boundaries and pinned controls.

@@ -1,11 +1,11 @@
 """Pair the pinned DD public server loop with lane-owned codec workers."""
 import sys
 from consumer import DD, ROOT, install_codecs
-from worker_host import archive_linux
+from worker_host import LINUX, archive_linux
 
 
-def stage(work, checkout, *, sqlite=None):
-    linux = archive_linux(work, checkout)
+def stage(work, checkout, *, sqlite=None, revision=LINUX):
+    linux = archive_linux(work, checkout, revision)
     sys.path.insert(0, str(linux / "integration"))
     import test_event as ev
     from event_loop import stage as server, block, cut, replace

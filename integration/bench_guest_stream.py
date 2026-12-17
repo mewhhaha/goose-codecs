@@ -13,6 +13,7 @@ from bench_transport import reference, stock
 from guest_stream import stage
 from test_guest_stream import ALL, broken, cancel, decoded, headers, incremental, part, slow
 from test_transport import prerequisites
+from test_restored import snapshots
 
 CLIENTS = 2
 TURNS = 3
@@ -50,12 +51,13 @@ def trial(pool, ev, port, mode, body):
     return time.perf_counter()-start, samples
 
 
-def compare(ev, elf, source, body, oracle):
+def compare(ev, elf, source, body, oracle, *, db=None):
     assert len(body) == 32768
     print("guest and body SHA256", hashlib.sha256(source).hexdigest(),
           hashlib.sha256(body).hexdigest(), "CPUs", sorted(os.sched_getaffinity(0)), flush=True)
     count = (2+CLIENTS*TURNS*TRIALS)*len(ALL)
-    with stock(oracle, source, scriptw=True) as ref, ev.server(elf, source, count) as (target, result), \
+    candidate = ev.server(elf, b"" if db else source, count, cwd=db)
+    with stock(oracle, source, scriptw=True) as ref, candidate as (target, result), \
             ThreadPoolExecutor(CLIENTS) as pool:
         servers = [("stock", ref), ("staged", target)]
         print("side mode first_timer_ms timer_gap_ms timer_B bulk_B MiB/s first_chunk_ms p50_ms p95_ms")
@@ -91,17 +93,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("checkout")
     parser.add_argument("--oracle", type=Path)
+    parser.add_argument("--restored", type=Path, metavar="GOOSE_SQLITE")
     args = parser.parse_args()
     if not __debug__:
         raise SystemExit("Python assertions required")
     prerequisites(args.checkout)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        ev, entry, source = stage(work / "candidate", args.checkout)
+        ev, entry, source = stage(work / "candidate", args.checkout, sqlite=args.restored)
         body = (entry.parent / "dd_web_runtime.js").read_bytes()[:32768]
 
         def run(elf):
             oracle = reference(work / "reference", args.oracle)
-            compare(ev, elf, source, body, oracle)
+            if args.restored:
+                snapshots(ev, entry.parent, oracle, work)
+                compare(ev, elf, source.replace(b"fallback", b"first-version"), body, oracle,
+                        db=work / "first-version")
+            else:
+                compare(ev, elf, source, body, oracle)
 
         ev.audit(entry, run, large_host=True)

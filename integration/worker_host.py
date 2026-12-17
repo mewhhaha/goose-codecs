@@ -8,7 +8,7 @@ import tarfile
 
 from consumer import DD, ROOT, OUT, dd
 
-LINUX = "3d2a742e0afb2fb75d0a230410420bb6f2d08376"
+LINUX = "810669c078226b2a45bd99a95ae6843781329200"
 
 
 def module(path):
@@ -48,9 +48,9 @@ def guest(src):
             section(11, vec([bytes.fromhex("00 4100 0b")+size(len(header))+header])))
 
 
-def archive_linux(work, checkout):
+def archive_linux(work, checkout, revision=LINUX):
     linux = work / "linux"
-    archive = subprocess.check_output(["git", "-C", checkout, "archive", LINUX])
+    archive = subprocess.check_output(["git", "-C", checkout, "archive", revision])
     with tarfile.open(fileobj=io.BytesIO(archive)) as a:
         a.extractall(linux, filter="data")
     # Recheck every cached tool with the archived build helper.

@@ -19,11 +19,18 @@ def capture(lib, src, stock, root):
     assert count == 2
 
 
-def verify(ev, elf, src, stock, work):
-    from test_guest_stream import ALL, incremental, slow, broken, cancel
+def snapshots(ev, src, stock, work):
     subprocess.run(["bash", "-ec", 'source scripts/reference.sh && /usr/bin/python3 -B "$@"',
                     "gate", Path(__file__).resolve(), "--capture", ev.dd.ROOT / "integration",
                     src, stock, work], cwd=src, check=True, timeout=120)
+    for version in ("second-version", "first-version"):
+        if not (work / version / "control.db").is_file():
+            raise AssertionError("missing stock backup")
+
+
+def verify(ev, elf, src, stock, work):
+    from test_guest_stream import ALL, incremental, slow, broken, cancel
+    snapshots(ev, src, stock, work)
     for version in ("second-version", "first-version"):
         path = work / version
         image = path / "control.db"

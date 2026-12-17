@@ -23,11 +23,11 @@ CHUNK = 32768
 ARMS = ("stock", "before", "candidate")
 
 
-def build(folder, arm):
+def build(folder, arm, *, base=BASE):
     stage = folder / arm
     stage.mkdir()
     if arm == "before":
-        data = subprocess.check_output(["git", "archive", BASE+":src", "codecs"], cwd=ROOT)
+        data = subprocess.check_output(["git", "archive", base+":src", "codecs"], cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             archive.extractall(stage, filter="data")
     else:

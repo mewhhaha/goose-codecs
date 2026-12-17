@@ -156,15 +156,18 @@ struct Deflate {
 // level out of range gives a writer that refuses everything with
 // ERR_ARGUMENT (Go's NewWriter returns an error).
 fn deflate_writer(level: i64) -> Deflate {
-    var w = Deflate {
-        level: level, good: 0, lazy: 0, nice: 0, chain: 0, max_dist: DF_MAX_DIST, state: DW_OPEN, err: 0, bw: bit_writer(),
+    let l = if level == DEFAULT_COMPRESSION { 6 } else { level };
+    let valid = l >= HUFFMAN_ONLY && l <= BEST_COMPRESSION;
+    let index = if valid && l > 0 { l } else { 0 };
+    return Deflate {
+        level: l, good: DF_GOOD[index], lazy: DF_LAZY[index], nice: DF_NICE[index], chain: DF_CHAIN[index],
+        max_dist: DF_MAX_DIST, state: if valid { DW_OPEN } else { DW_FAILED },
+        err: if valid { 0 } else { ERR_ARGUMENT }, bw: bit_writer(),
         strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
         match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
         total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
         dict: [], chain_base: 0, recent: [0; 262144], head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
     };
-    deflate_set_level(w, level);
-    return w;
 }
 
 fn deflate_set_level(w: Deflate&, level: i64) {

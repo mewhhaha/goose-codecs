@@ -352,6 +352,19 @@ class StreamTest(unittest.TestCase):
             transcript = b"".join(struct.pack("<iI", rc, len(data))+data for rc, data in parts)
             self.assertEqual(hashlib.sha256(transcript).hexdigest(), expected[level-1])
 
+    def test_writer_initialization(self):
+        # Pre-change direct writer at 30e0d32, including emitted chunk lengths.
+        part = random.Random(286).randbytes(32768)
+        ops = [(b"F",b""), (b"P",part[:1]), (b"P",part[1:]), (b"F",b""),
+               (b"P",part[-199:]*161), (b"P",b"a"*35000), (b"F",b""), (b"E",b"")]
+        digest = hashlib.sha256()
+        for kind in (RAW, ZLIB, GZIP):
+            for level in range(-2,10):
+                for _, data in self.verify(kind,level,ops):
+                    digest.update(struct.pack("<I",len(data)))
+                    digest.update(data)
+        self.assertEqual(digest.hexdigest(),"2208bfc70b7660df314b3bd693ec48434c01a434ebdcc951ab9af22f6d4ef1c8")
+
     def test_streams(self):
         random_bytes = random.Random(7).randbytes(135001)
         ops = [(b"F", b""), (b"P", b""), (b"P", b"a"), (b"F", b""), (b"F", b""),

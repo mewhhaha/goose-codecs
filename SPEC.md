@@ -2787,3 +2787,13 @@ Rebuilding a different server would change the workload.
 ## C68 — Runtime comparisons
 
 [Criteria, trial and reproduction](PERFORMANCE.md) separate the [stream matrix](C68.tsv) from the [restored DD workload](C68-DD.tsv). The decoder trial is rejected.
+
+## C69 — Fresh DEFLATE writers and warmed gzip owners
+
+A fresh writer must match the C68 per-operation output and chunk lengths at
+every level from -2 through 9, including default selection, across raw, zlib
+and gzip. Invalid levels must still fail before any input is accepted.
+Run tests/test_stream.py in both profiles. The native stock zlib comparison,
+phase attribution, admission and restored DD tests in the repository's
+[performance gate](PERFORMANCE.md#c69-direct-writer-construction) qualify
+different costs. The C oracle is never a package or candidate dependency.

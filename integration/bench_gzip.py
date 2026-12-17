@@ -23,6 +23,7 @@ import profile_gzip
 import cpu_split
 import queue_profile
 
+C68 = "30e0d32152cc54f164e141736191dd3e9f578312"
 C59 = "d411cd43dd67203d1082506ceb5a2e69d4bbfaf6"
 ROUNDS = 20
 NATIVE = "66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619"
@@ -169,7 +170,7 @@ def build_prior(work, sqlite, instrument, single):
         selector.mkdir()
         for path in ("dd_owner.py","dd_owner.goose"):
             (selector/path).write_bytes(subprocess.check_output(
-                ["git","show",(profile_gzip.C60 if profile_gzip.BASE == profile_gzip.C60 else C59)+":integration/"+path],cwd=profile_gzip.ROOT))
+                ["git","show",(profile_gzip.BASE if profile_gzip.BASE in (profile_gzip.C60, C68) else C59)+":integration/"+path],cwd=profile_gzip.ROOT))
         (work/"src").mkdir()
         (work/"src/codecs").symlink_to(previous)
         spec = importlib.util.spec_from_file_location("prior_owner",selector/"dd_owner.py")
@@ -253,8 +254,14 @@ if __name__ == "__main__":
     resources = "--resources" in args
     if resources:
         args.remove("--resources")
-        if not {"--series","--c60"}.issubset(args) or set(args)&{"--split","--queue"}:
-            raise SystemExit("--resources requires --series --c60 without profiling")
+        if ("--series" not in args or not set(args)&{"--c60","--c68"}) or set(args)&{"--split","--queue"}:
+            raise SystemExit("--resources requires --series with --c60 or --c68 without profiling")
+    if "--c68" in args:
+        if set(args) & {"--compare","--before-filter","--before-slide","--single","--c59","--c60"}:
+            raise SystemExit("choose one baseline")
+        args.remove("--c68")
+        profile_gzip.BASE = C68
+        args.append("--compare")
     if "--c60" in args:
         if set(args) & {"--compare", "--before-filter", "--before-slide", "--single", "--c59"}:
             raise SystemExit("choose one baseline")
@@ -300,6 +307,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--c60|--single] [--series] [--resources] [--split|--queue]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--c60|--c68|--single] [--series] [--resources] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
          compare=compare, series=series, split=split, queue=queue, single=single, resources=resources)

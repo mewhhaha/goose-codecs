@@ -1138,3 +1138,23 @@ used c9bf7c2. The stock row accompanies the optimized run.
 Host load and startup jitter matter. Another optimized sample took
 822.11 ms launch to first. Keep C36's independent mixed-client gate.
 These figures establish neither full-server parity nor a latency SLA.
+
+## C39 — disconnect during native work with encoder credit held
+
+C37 also deploys a disposable public Scriptw guest through the stock
+API, takes a consistent backup and starts the native public loop on it.
+Each request flushes a decodable first chunk, parks on a timer, emits
+a console marker and enters an infinite loop. Acknowledge the entire
+marker in DD's import handler. Counting fd_write calls is unreliable
+because a single message may be split. Verify a health request and reset
+the socket. Require the native epoch interruption and terminal cleanup
+within five seconds against a 20-second deadline. Demand a fresh,
+independently decoded response in the same mode immediately afterward.
+
+Cycle all five modes four times. Require 20 cancellations and zero
+deadline interrupts. Check stable PIDs, descriptors, executable mappings,
+at most two mappings of drift and an 8 MiB RSS range after the first
+cycle in all four workers. Require no pending/reserved encoders and a
+byte-identical control backup. The explicit probe mode injects stale
+guest replies and raises fuel to separate interruption from exhaustion.
+The C38 benchmark omits this instrumentation.

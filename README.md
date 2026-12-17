@@ -284,3 +284,6 @@ The single process lost throughput in every two-client repeat.
 [C57](SPEC.md#c57--bounded-notification-coalescing-rejected) records
 a discarded one-token wakeup experiment on C52's unchanged workload.
 Both encoder owners still notify on every published result.
+
+See [the release matrix and reproducible private source package](READINESS.md)
+for supported boundaries and outstanding acceptance gates.

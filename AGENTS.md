@@ -85,3 +85,10 @@ thread implementation subject to the same ownership and credit limits.
 Use the C57 negative result when considering queue changes. Measure
 redundant copies and wakeups separately before adding a competing queue.
 Keep the credit and cancellation checks for any future native scheduler.
+
+Maintain READINESS.md alongside the spec. Verify detached consumers from
+PACKAGE in both profiles and preserve licenses and embedded decoder assets.
+Prioritize a measured application bottleneck with matched throughput, p95,
+wire and cancellation checks. Leave notification scheduling alone absent
+material repeatable evidence. Long-term release requires independently
+reviewed bounds, real consumer entry points and reproducible paired gates.

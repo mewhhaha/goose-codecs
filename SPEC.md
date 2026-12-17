@@ -2007,3 +2007,44 @@ The p95 and throughput improvements failed to repeat together, including
 three consecutive optimized p95 regressions. Discard the change. Keep
 the current owner and unconditional notifications. No native-thread,
 larger-machine or end-to-end production speedup has been established.
+
+## C58 — Source package and observed DD capacity
+
+Use the [readiness matrix](READINESS.md) for release decisions. In each
+direct profile run tests/test_package.py with assertions enabled. Require
+the complete PACKAGE inventory, repeatable bytes in the same environment,
+only regular files, all five third-party licenses and embedded Brotli data.
+Reject links and out-of-tree entries. Compile the three detached CLIs and
+a separate application importing the packaged codecs, under the C8 trace
+and static artifact checks. Verify an independently decoded sync-flush
+prefix before EOF and final output. For each format require stock decode,
+fragmented candidate decode of stock bytes, and error 7 on one byte less
+than the required output. No prebuilt Wasm or ELF belongs in this archive.
+
+Repeat C52 pinned native-stock traffic unchanged on two logical CPUs per
+profile with taskset. The figures below use CPUs 0–1 and 2–3 respectively,
+one five-cohort series per profile on a shared Linux x86-64 machine.
+Each pair is the current restored Goose route followed by native stock.
+The prior codec is retained as a third rotating control per C52. This is
+a measurement of this fixture, not a capacity guarantee.
+
+| Profile | Mode | Clients | CPU ms/request | Wall p95 ms | Requests/s |
+|---|---|---:|---:|---:|---:|
+| -O0 | identity | 1 | 1.559 / 2.024 | 2.786 / 2.763 | 505.58 / 458.41 |
+| -O0 | identity | 2 | 1.625 / 1.754 | 3.967 / 3.743 | 613.74 / 617.36 |
+| -O0 | gzip | 1 | 11.516 / 8.962 | 16.136 / 11.788 | 75.22 / 101.60 |
+| -O0 | gzip | 2 | 12.820 / 8.975 | 21.090 / 16.050 | 118.99 / 154.78 |
+| -O2 | identity | 1 | 1.310 / 1.381 | 2.053 / 2.169 | 399.65 / 476.61 |
+| -O2 | identity | 2 | 1.576 / 1.535 | 3.818 / 3.665 | 522.12 / 495.19 |
+| -O2 | gzip | 1 | 9.597 / 8.589 | 12.448 / 10.587 | 91.59 / 95.53 |
+| -O2 | gzip | 2 | 9.386 / 8.066 | 16.333 / 13.870 | 149.71 / 162.99 |
+
+The gzip response occupied 262284 bytes for 262144 identity bytes across
+eight application flushes. Both direct variants produced the C57 digest.
+Native stock differs in the OS header byte, with SHA256
+6d3674ebbbe497907d5e5e0866c58e0dd648154a3a802adf46a67134d3a7cf3a.
+All replies passed the stock decoder. Each restored server served 782
+requests and emitted 6240 guest parts without cancellation. At two
+clients gzip throughput was 23.1% below stock in the edit profile and
+8.1% below in the optimized profile. The p95 gap remains in both. No
+notification or worker-count change accompanies these results.

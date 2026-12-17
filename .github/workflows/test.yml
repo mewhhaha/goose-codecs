@@ -31,6 +31,7 @@ jobs:
       - run: .venv/bin/python tests/test_sequence.py
       - run: .venv/bin/python tests/test_flush_decode.py
       - run: .venv/bin/python tests/audit.py
+      - run: .venv/bin/python tests/test_package.py
       - run: .venv/bin/python tests/live.py
       - run: node tests/reference.mjs
       - run: .venv/bin/python integration/test_dd.py

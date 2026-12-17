@@ -2497,3 +2497,137 @@ owner probes and the measured private server runs passed. Private
 sibling jobs marked skipped by the default workflow remain separate.
 GitHub Actions reported billing prevented job startup. No hosted pass,
 general production qualification or approval of consumer changes follows.
+
+## C65 — Process-tree memory attribution
+
+The C64 lifetime VmHWM column deliberately counts the same pages in
+multiple processes. For current consumption use [C65.tsv](C65.tsv).
+It sums proportional set size (PSS) over the actual server tree at each
+scheduled observation. It never sums peaks from different observations.
+Linux private bytes are 1024 × (Private_Clean + Private_Dirty) in KiB.
+They exclude pages shared only among members of that same tree. This
+matters for forked code, inherited heap and queues.
+
+### C65 reproduction
+
+Use C64 source 9d2b57f1edab71b953d232189c358918b91618e7, the C60 stock
+builds and tool locks, and this revision's integration scripts. The
+staged Linux pin is 5e710baf615d9a952e5b0ee79dc5b69b424b8e49, DD is
+ca6dff2f2a5a09cafd2ce8e27f53ab5fccdcbeae. Require readable Linux
+smaps and smaps_rollup for the launched processes. Run one profile
+at a time on the same host as C64. Use absolute paths for stock DD.
+All candidate builds use the audited goosew to wtime-aot path.
+
+```bash
+export GOOSEW_DAEMON=0
+out=$(mktemp -d)
+for i in 0 2; do
+  export GOOSE_OPT=-O$i
+  taskset -c "$i,$((i+1))" python3 -Bu integration/bench_memory.py \
+    ../goose-linux ../goose-sqlite "$STOCK_DD" "$NATIVE_STOCK" >"$out/dd$i" || exit 1
+  taskset -c 4 python3 -Bu integration/memory_owner.py >"$out/owner$i" || exit 1
+done
+python3 integration/memory_table.py "$out/dd0" "$out/dd2" >"$out/trees.tsv"
+grep '^slots ' "$out"/owner*
+```
+
+Per profile both servers restore the same stock control backup. Fresh
+deployments have new database identities. These are the measured SHA256s.
+
+| Profile | Control backup | Static server ELF |
+|---|---|---|
+| Fast | e7f592f481b31f824e990741dbb2abe36c9001cbff7ad783f70695200d06f7ab | 889ae5d6a2376022e45ba790357ac149c6c94e1b4468d6a98457a0b4a1e69851 |
+| Release | ff2500e58ac194d3650de9ef9bc2cc1fb7ce0c7172dbb100d691bd07454c34b3 | c40c8afe6a6114f817b4b5449fb090b86a42d2819b3772d5d2a02f172df7f305 |
+
+Measure readiness before the first public request, the first sentinel,
+then 130 pairs of identity responses followed by 130 pairs of gzip
+responses. Two clients use the same posted 32,768 bytes, 8 pulls, level
+two and flush schedule as C64. Each pair alternates which server goes
+first. Every response is checked byte for byte, including the stock
+gzip OS byte difference and independent decompression. Each staged
+server reported 522 served, 520 started, 4,160 emitted and zero cancelled.
+
+The observation gate holds both clients after one body byte on batches
+1, 2, 8, 14, 20 and 26 of each 26-pair cohort. The server may finish
+into the kernel before the read completes. Samples align on client
+progress, not wall-clock instants or exact internal allocation events.
+Record drained observations after the first pair and each phase too.
+Scans are sequential within a tree and each duration is in the TSV.
+The largest observed value can miss a shorter peak. The gate perturbs
+timing, so only the separate C64 benchmark is suitable for latency.
+The stock launcher uses one process with 2 threads ready, 3 after the
+sentinel and 5 during gzip. C64 uses a loop, two encoder owners and two
+guest workers, all single-threaded. Check fork order against the staged
+entry and require only guest children to consume material CPU during
+identity. Both owner processes must become active under gzip.
+
+### C65 attribution
+
+All values below are KiB. Private and PSS peaks are independently
+selected from the 30 gzip observations for each arm. The peak values
+coincided within each arm. The raw table also records exact private bytes.
+
+| Profile | Server | Ready PSS | Gzip peak | Growth | Ready private | Peak private | Growth |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Fast | C64 | 113142 | 161576 | 48434 | 18036 | 49700 | 31664 |
+| Fast | Stock | 134111 | 146601 | 12490 | 133420 | 145880 | 12460 |
+| Release | C64 | 141962 | 191133 | 49171 | 46776 | 75272 | 28496 |
+| Release | Stock | 134255 | 146709 | 12454 | 133564 | 145988 | 12424 |
+
+At the release PSS peak, raw RSS summed to 601224 KiB across C64's
+five processes versus 148148 KiB for stock. PSS reduced this apparent
+442.5 MiB difference to 43.38 MiB. Stock still used less total memory.
+Private bytes alone would reverse that conclusion.
+
+Use the drained gzip snapshot for mapping attribution. These rollup
+categories partition PSS up to kernel rounding. Executable columns
+are subsets measured separately from smaps, with per-mapping rounding.
+
+| Profile | Server | PSS | Anonymous | File | Shared memory | File executable | Other executable |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Fast | C64 | 161560 | 131026 | 18265 | 12266 | 16677 | 5710 |
+| Fast | Stock | 146161 | 113680 | 28557 | 3924 | 21232 | 5712 |
+| Release | C64 | 191109 | 129746 | 49094 | 12265 | 47481 | 5710 |
+| Release | Stock | 146579 | 113972 | 28471 | 4136 | 21431 | 5712 |
+
+Release carries 26050 KiB more executable file pages. Stock has more
+non-executable file pages, reducing the net file difference to 20623.
+The remaining gap is 15774 anonymous and 8129 shared KiB plus rounding.
+Fast has fewer executable file pages than stock. Both builds retain
+similar anonymous and shared working sets. Runtime and heap share the
+anonymous category. Code mappings cannot identify hot functions.
+
+From ready to identity drain, release guest workers added 24538 KiB
+anonymous PSS while both owners combined added 18. From identity to
+gzip drain the two owners added 9688 KiB anonymous PSS and the guests
+added 4. Shared PSS rose 6996 KiB in that second phase. The pinned
+scheduler uses a sparse shared ring and dequeue area. Pages become
+resident on use. Identity first and gzip second include queue warmup,
+so the entire increase cannot be assigned to the codec.
+
+[Standalone owner measurements](C65-owner.tsv) keep up to eight real
+streams open between acknowledged steps. Step 0 is the loaded input,
+steps 1, 10, …, 64 admit a writer, and each next eight steps check a
+32 KiB sync flush. Steps 73–80 check trailers. Every gzip stream must
+match the same C64 wire oracle including flush visibility. The first
+admission added 2700 KiB anonymous PSS fast and 4032 release, while
+each later admission added about 675 KiB. The large arrays account for
+672 KiB per writer before scalar metadata and frequency tables. The
+first admission includes temporary and runtime pages. Eight live writers
+and their output scratch reached 7652 and 9004 KiB respectively and
+remained resident after finish. These isolated numbers cannot be
+subtracted directly from full server PSS.
+
+Pairing *by batch* instead of subtracting independently observed maxima,
+the median C64 minus stock gzip PSS gap was 15,241 KiB fast and 44,552
+KiB release. The gap was positive at all 30 boundaries per profile.
+The release C64 peak scan took 98.1 ms, far longer than its 9.4 ms
+median. The median C64 PSS was within 8 KiB of that peak. Keep these
+comparisons separate from the C64 latency samples and the Linux VM
+snapshot experiment.
+
+The immediate task is to isolate first-admission temporaries. Longer
+term, evaluate writable storage directly in the owner and live-page
+cost per concurrent stream under the same queue and reset rules.
+Require a matched CPU and memory improvement without sacrificing
+release throughput, p95, format or ownership before adopting a change.

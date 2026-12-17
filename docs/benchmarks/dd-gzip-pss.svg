@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="630" viewBox="0 0 960 630" role="img" aria-labelledby="title description">
+<title id="title">DD · Proportional resident memory</title>
+<desc id="description">Proportional resident memory for both DD servers in MiB, C64 / stock. -O0 Ready 110.5 / 131.0. -O0 Identity 140.1 / 141.7. -O0 Gzip 157.8 / 143.2. -O2 Ready 138.6 / 131.1. -O2 Identity 168.3 / 141.9. -O2 Gzip 186.7 / 143.3.</desc>
+<rect width="960" height="630" rx="16" fill="#0b1830"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f4f8ff">
+<text x="27" y="38" text-anchor="start" font-weight="700" font-size="25" fill="#f4f8ff">DD · Proportional resident memory</text>
+<text x="28" y="66" text-anchor="start" font-weight="400" font-size="17" fill="#d1e0f6">Server and all workers   /   Two clients   /   Sampled at matching stages   /   Lower is better</text>
+<text x="931" y="39" text-anchor="end" font-weight="700" font-size="17" fill="#a3ff6c">PSS · MiB</text>
+<path d="M295.0 86 V590" stroke="#8da5c4" stroke-width="1"/>
+<text x="295.0" y="614" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">0</text>
+<path d="M427.75 86 V590" stroke="#334964" stroke-width="1"/>
+<text x="427.75" y="614" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">50</text>
+<path d="M560.5 86 V590" stroke="#334964" stroke-width="1"/>
+<text x="560.5" y="614" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">100</text>
+<path d="M693.25 86 V590" stroke="#334964" stroke-width="1"/>
+<text x="693.25" y="614" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">150</text>
+<path d="M826.0 86 V590" stroke="#334964" stroke-width="1"/>
+<text x="826.0" y="614" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">200</text>
+<text x="27" y="129" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O0 Ready</text>
+<text x="278" y="113" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C64</text>
+<rect x="295" y="93" width="293.377" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="112" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">110.5</text>
+<text x="278" y="145" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="125" width="347.805" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="144" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">131.0</text>
+<path d="M27 164 H934" stroke="#30455f"/>
+<text x="27" y="212" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O0 Identity</text>
+<text x="278" y="196" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C64</text>
+<rect x="295" y="176" width="371.965" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="195" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">140.1</text>
+<text x="278" y="228" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="208" width="376.214" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="227" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">141.7</text>
+<path d="M27 247 H934" stroke="#30455f"/>
+<text x="27" y="295" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O0 Gzip</text>
+<text x="278" y="279" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C64</text>
+<rect x="295" y="259" width="418.959" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="278" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">157.8</text>
+<text x="278" y="311" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="291" width="380.196" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="310" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">143.2</text>
+<path d="M27 330 H934" stroke="#30455f"/>
+<text x="27" y="378" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O2 Ready</text>
+<text x="278" y="362" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C64</text>
+<rect x="295" y="342" width="367.983" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="361" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">138.6</text>
+<text x="278" y="394" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="374" width="348.07" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="393" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">131.1</text>
+<path d="M27 413 H934" stroke="#30455f"/>
+<text x="27" y="461" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O2 Identity</text>
+<text x="278" y="445" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C64</text>
+<rect x="295" y="425" width="446.837" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="444" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">168.3</text>
+<text x="278" y="477" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="457" width="376.745" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="476" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">141.9</text>
+<path d="M27 496 H934" stroke="#30455f"/>
+<text x="27" y="544" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O2 Gzip</text>
+<text x="278" y="528" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C64</text>
+<rect x="295" y="508" width="495.688" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="527" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">186.7</text>
+<text x="278" y="560" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="540" width="380.462" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="559" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">143.3</text>
+</g>
+</svg>

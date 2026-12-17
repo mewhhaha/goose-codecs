@@ -14,6 +14,27 @@ and open release checks.
 
 ## Benchmarks
 
+### C65 · DD memory at matching request boundaries
+
+**Release used 186.7 MiB versus stock DD’s 143.3 MiB** at the highest
+sampled gzip PSS. PSS divides shared pages among the processes using
+them. Adding up each worker’s RSS made the difference look much larger.
+The staged server has four child processes. Stock uses threads in one
+process. Both had five threads during gzip.
+
+![Proportional resident memory for both DD servers in MiB, C64 / stock. -O0 Ready 110.5 / 131.0. -O0 Identity 140.1 / 141.7. -O0 Gzip 157.8 / 143.2. -O2 Ready 138.6 / 131.1. -O2 Identity 168.3 / 141.9. -O2 Gzip 186.7 / 143.3.](docs/benchmarks/dd-gzip-pss.svg)
+
+Release PSS rose 48.0 MiB from readiness, versus 12.2 MiB for stock.
+After the responses drained, executable file mappings alone accounted
+for 25.4 MiB more in release. The two encoder workers added 9.5 MiB
+of anonymous memory between the identity and gzip phases, including
+runtime overhead. These are whole-server measurements on the C64
+workload. Sampled peaks can miss brief allocations.
+
+See [private bytes and the mapping breakdown](SPEC.md#c65-attribution),
+[process-tree samples](C65.tsv), [isolated writer allocations](C65-owner.tsv)
+and [reproduction](SPEC.md#c65-reproduction).
+
 ### C64 · Fewer idle gzip writers
 
 DD cycles through eight route IDs per encoder process. Previously a

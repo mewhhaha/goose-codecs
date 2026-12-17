@@ -280,3 +280,7 @@ processes without changing the installer. On two CPUs run
 `python3 integration/test_native_stream.py --single ../goose-linux`
 and repeat C47 with `--single --series`, then `--single --series --queue`.
 The single process lost throughput in every two-client repeat.
+
+[C57](SPEC.md#c57--bounded-notification-coalescing-rejected) records
+a discarded one-token wakeup experiment on C52's unchanged workload.
+Both encoder owners still notify on every published result.

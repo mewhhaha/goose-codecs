@@ -81,3 +81,7 @@ in the ordinary service. Next measure bounded notification coalescing
 with the same wire and parked-client tests. Require wins on both wall
 latency and throughput before changing scheduling. Keep a future native
 thread implementation subject to the same ownership and credit limits.
+
+Use the C57 negative result when considering queue changes. Measure
+redundant copies and wakeups separately before adding a competing queue.
+Keep the credit and cancellation checks for any future native scheduler.

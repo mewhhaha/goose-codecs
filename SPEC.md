@@ -1959,3 +1959,51 @@ bytes out and had a median six minor and zero major faults. The single
 worker reduced runnable delay but serialized more work. Keep the two
 owners. No throughput gain or physical bandwidth claim is supported.
 These results do not predict native thread scheduling or other CPUs.
+
+## C57 — bounded notification coalescing, rejected
+
+Starting at eda743b860182a4c4433940cc51680aa1b00bca0, run C52's
+two-CPU B12 --compare --series against that same revision. Keep both
+encoder workers. In the first disposable build only, add one typed
+EncoderNotice with an i64 tag, queue limit one, alongside WireFrame.
+After publishing each result, try to queue the token. Call dd_notify
+only on successful insertion. Poll away at most one token at entry to
+pump_encodings before checking pending work. Preserve the original
+result loop, one operation per stream and all queue bounds. The prior
+build uses the original unconditional notification. No timing hooks
+in either build. Each row covers five balanced cohorts of 24 two-client
+rounds plus the unchanged single-client and identity controls.
+
+Throughput in requests/s and pooled p95 wall ms, trial / unchanged.
+A–C ran under concurrent builds. D and E were separate optimized
+repetitions on CPUs 2–3 with Linux work on 0–1. These are local
+observations on a shared machine.
+
+| Profile | Run | Throughput | p95 | Native stock throughput |
+|---|---|---|---|---:|
+| -O0 | A | 67.36 / 70.35 | 35.47 / 36.23 | 105.55 |
+| -O0 | B | 108.17 / 111.14 | 28.32 / 21.53 | 149.31 |
+| -O0 | C | 118.12 / 116.65 | 21.19 / 21.60 | 153.90 |
+| -O2 | A | 83.48 / 82.96 | 31.63 / 32.56 | 96.91 |
+| -O2 | B | 112.78 / 106.87 | 26.24 / 26.66 | 144.56 |
+| -O2 | C | 113.18 / 116.64 | 22.99 / 21.90 | 139.54 |
+| -O2 | D | 127.07 / 120.90 | 18.86 / 17.34 | 153.05 |
+| -O2 | E | 138.87 / 147.23 | 17.54 / 16.04 | 170.78 |
+
+Both variants returned the same 262284 gzip bytes in every comparison,
+SHA256 cd6e7a5422ecc9da9e2b86a1d427c62b10b23c09b152d3f1096901de5d2157f9.
+Stock zlib decoded each body. All runs served 782 requests per Goose
+build and emitted 6240 guest parts. In a separate -O0 diagnostic, count
+one stderr marker per branch after the token decision. 3133 of 3510
+encoder completions notified and 377 merged including warmups. This
+instrumented count cannot predict uninstrumented timing.
+
+Run the same disposable selector through test_native_stream.py --routed.
+Both direct profiles passed parked writer, suspended timer, reset,
+release and stock decode for identity and all four codings. The abort
+check reaped four workers. These controls cannot establish fairness
+for every interleaving. The extra queue adds locking and futex traffic.
+The p95 and throughput improvements failed to repeat together, including
+three consecutive optimized p95 regressions. Discard the change. Keep
+the current owner and unconditional notifications. No native-thread,
+larger-machine or end-to-end production speedup has been established.

@@ -211,3 +211,7 @@ cancellation, stale replies and independently decoded HTTP bytes.
 [C49](SPEC.md#c49--routed-dd-public-streams-and-full-link) runs that
 owner in the DD public loop and reports the matched stock CPU and wire
 results. The full Linux link still needs HTTP and WebCrypto providers.
+
+[C50](SPEC.md#c50--saturated-owner-memory) checks fragment reuse,
+per-process resident high-water marks and stock gzip decoding after
+384 cancelled streams across the two workers.

@@ -1547,3 +1547,30 @@ Optimized identity CPU was 1.746 vs 1.949 ms for one client and
 restored public DD measurements, sensitive to scheduling. The stock
 server ran separately as a reference. Full admin and outbound service
 remain unavailable.
+
+## C50 — saturated owner memory
+
+Use the C48 inputs and both direct profiles. Run
+`python3 integration/test_churn.py ../goose-linux` with procfs mounted.
+GOOSE_REQUIRE_LINUX=1 includes this in the private matrix. Keep C48's
+negative controls, audit trace, pinned archive and decoder versions.
+
+* Saturate all 16 JS stream slots with 270,124 bytes each for 24 rounds.
+  Reject job 17 at each barrier. Use a unique route prefix followed by
+  seeded noise. Check connection, event handle, stream ID and increasing
+  owner token every time. Cancel after the first flush on each route.
+  Independently decode all 16 last-round outputs with stock zlib,
+  rejecting accidental EOF, mixed data, duplicates and missing replies.
+* Each input uses one credit plus five overflow pages. Require exactly
+  80 allocated pages in the scheduler and all 80 on its free list after
+  every round. Preserve both worker PIDs and require successful joins.
+* After rounds 8, 16 and 23, pause the producer to sample Linux VmHWM
+  for parent and both workers. Fail on more than 8 MiB further growth
+  per process, approximately two full windows of scheduler page storage.
+  This regression guard tolerates allocator variance. It does not bound
+  virtual mappings or cover the largest admitted jobs.
+
+Local x86-64 high-water readings stayed constant at all three barriers.
+In KiB the parent and workers measured 16,360 / 15,556 / 15,552 for
+-O0 and 16,484 / 16,076 / 16,032 for -O2. Shared pages may count in
+multiple processes. The test covers gzip at this job size only.

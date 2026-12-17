@@ -35,12 +35,10 @@ def verify(elf):
     assert not wire
 
 
-if __name__ == "__main__":
-    if len(sys.argv) != 2 or not __debug__:
-        raise SystemExit("REQUIRED usage: python3 integration/test_owner.py ../goose-linux")
+def probe(checkout, name, verifier):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        linux = archive_linux(work, Path(sys.argv[1]).resolve(), LINUX)
+        linux = archive_linux(work, checkout, LINUX)
         sys.path.insert(0,str(linux/"integration"))
         import dd
         import native_audit
@@ -49,6 +47,13 @@ if __name__ == "__main__":
         src = dd.unpack_dd(work)/"src"
         dd.install_tcp(src)
         dd_owner.install(src)
-        path = src/"owner_probe.goose"
-        path.write_text((ROOT/"integration/owner_probe.goose").read_text())
-        audit(path,verify)
+        path = src/name
+        path.write_text((ROOT/"integration/owner_io.goose").read_text()+
+                        (ROOT/"integration"/name).read_text())
+        audit(path,verifier)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or not __debug__:
+        raise SystemExit("REQUIRED usage: python3 integration/test_owner.py ../goose-linux")
+    probe(Path(sys.argv[1]).resolve(),"owner_probe.goose",verify)

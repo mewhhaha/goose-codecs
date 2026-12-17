@@ -33,7 +33,17 @@ jobs:
       - run: node tests/reference.mjs
       - run: .venv/bin/python integration/test_dd.py
       - run: .venv/bin/python integration/test_workers.py
-      - run: echo '::notice::C24 and C25 NOT RUN here. Requires a private goose-linux checkout. See SPEC.md.'
+      - name: Verify missing checkout fails closed
+        run: |
+          if .venv/bin/python integration/test_transport.py --required > gate.log 2>&1; then
+            exit 1
+          fi
+          grep -F 'REQUIRED private goose-linux checkout missing' gate.log
+      - name: Check paired delivery when configured
+        env:
+          GOOSE_REQUIRE_LINUX: ${{ vars.GOOSE_REQUIRE_LINUX || '0' }}
+        run: .venv/bin/python integration/test_transport.py
+      - run: echo '::notice::C25 NOT RUN here. Requires private goose-linux and Debian oracles. See SPEC.md.'
       - run: .venv/bin/python integration/bench_dd.py
       - run: .venv/bin/python integration/test_pen.py
       - name: Record private compatibility gate

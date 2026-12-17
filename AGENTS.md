@@ -12,11 +12,13 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Verify direct decoding alongside stock checks on DD and Pen output.
   Measure DD throughput and wire size before changing compression strategy.
   Test bounded delivery and cancellation across the pinned Scriptw worker boundary.
+  Keep socket delivery under a fixed credit bound and compare whole requests with the same stock DD guest.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without
   leaking HTTP policy or project-specific allocation into the codecs. Keep Zstandard
   history across jobs and track memory per concurrent response. Extend the bounded decoder
   contract to additional consumer adapters with independent malformed-stream tests.
+  Preserve delivery semantics through eventual native threads and suspended guest continuations.
 
 Ship small verified parts of that architecture. Where a shortcut would duplicate,
 delay or force rework of the durable design, skip it and explain why in the

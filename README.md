@@ -135,3 +135,7 @@ The [DD worker gate](SPEC.md#c23-scriptw-fetch-and-representation-control)
 compares a Scriptw guest with a serial HTTP control. Supply a private
 goose-linux checkout to also test two process workers, blocked delivery,
 cancellation and reuse. This is an isolated opt-in adapter.
+
+The [required socket gate](SPEC.md#c26-required-linux-pairing-and-socket-delivery)
+uses `python3 integration/test_transport.py --required ../goose-linux`.
+It fails if the pinned Linux checkout or required tools are unavailable.

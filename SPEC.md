@@ -461,7 +461,7 @@ Audit both builds and artifacts using tests/audit.py.
 ### C24. Two process workers and cancellation
 
 With a separate private goose-linux clone containing
-`759659c856050f2e190236805a83abcc06685e79`, run from this repo:
+`7543abcd297d0093eff5662efeab771ab8558db4`, run from this repo:
 
 ```sh
 for opt in -O0 -O2; do
@@ -548,3 +548,46 @@ subprocesses. It excludes guest and HTTP costs. These measurements
 cannot establish DD server throughput parity. Streamed Brotli used
 361 extra bytes. Isolate dispatch and encoder costs on larger samples
 before deciding which optimization to pursue.
+
+### C26. Required Linux pairing and socket delivery
+
+Use Python with tests/requirements.txt, git, strace, procfs and the
+normal Linux x64 direct toolchain prerequisites. The only additional
+private access needed is read-only Contents for mewhhaha/goose-linux
+at the C24 pin. A local git checkout containing that commit suffices.
+Use a trusted runner with the checkout already available. No credential
+is passed into a build and no write scope or new secret is needed.
+
+```sh
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$opt python3 integration/test_transport.py --required ../goose-linux || exit 1
+done
+```
+
+The command requires C23 and C24 before running C26. The CI equivalent
+sets GOOSE_REQUIRE_LINUX=1 and GOOSE_LINUX to a provisioned checkout path.
+The workflow reads the requirement from the GOOSE_REQUIRE_LINUX repository
+variable. Setting it without a checkout fails closed. Standard hosted jobs
+have access only to this repository. They check the negative prerequisite
+case and report **NOT RUN** for actual paired execution. The missing
+prerequisite check counts only as a policy test. Wrong pins, invalid policy
+values, disabled assertions and missing tools cannot pass required mode.
+Other private consumers and native oracle benchmarks are separate gates.
+
+Stage Linux L22 and the same pinned DD source as C9, with C22's typed
+encoder adapter. Force incremental output for every path including
+/buffer. Each coding consumes at most 32768 plaintext bytes per job
+and has one outstanding result per lane. The guest produces a bounded
+393216-byte body. Identity also flows through the credit-controlled
+chunked writer. Require each coded response to cross 65536 bytes on the
+seeded high-entropy input and verify it with a stock decoder. Replay an
+old generation through the real queue, stall a reader during another
+request, resume, reset a different peer and expire a stalled transfer.
+Require cancellation acknowledgement, subsequent service, successful
+shutdown and no inherited worker sockets. Also check quality ordering
+and disabled codings. The 65536-byte packed queue limit remains in force.
+
+The gate deliberately uses a test-only socket adapter. The production
+DD event loop, independent encoding pool, shared-memory workers and
+native continuations remain release gates. The Wasm guest produces
+its entire bounded body before network delivery starts.

@@ -8,7 +8,7 @@ import tarfile
 
 from consumer import DD, ROOT, OUT, dd
 
-LINUX = "759659c856050f2e190236805a83abcc06685e79"
+LINUX = "7543abcd297d0093eff5662efeab771ab8558db4"
 
 
 def module(path):
@@ -48,6 +48,19 @@ def guest(src):
             section(11, vec([bytes.fromhex("00 4100 0b")+size(len(header))+header])))
 
 
+def host_tree(work, checkout, src):
+    linux = work / "linux"
+    archive = subprocess.check_output(["git", "-C", checkout, "archive", LINUX])
+    with tarfile.open(fileobj=io.BytesIO(archive)) as a:
+        a.extractall(linux, filter="data")
+    # Recheck every cached tool with the archived build helper.
+    (linux / "build").mkdir()
+    for path in OUT.glob("*.tar.gz"):
+        (linux / "build" / path.name).symlink_to(path)
+    (src / "linux").symlink_to(linux / "src/linux")
+    return linux
+
+
 def stage(work, checkout=None):
     serial = dd(work / "dd")
     src = serial.parent
@@ -64,15 +77,7 @@ def stage(work, checkout=None):
     if not checkout:
         entry.write_text(response + bridge + driver)
         return None, entry, serial
-    linux = work / "linux"
-    archive = subprocess.check_output(["git", "-C", checkout, "archive", LINUX])
-    with tarfile.open(fileobj=io.BytesIO(archive)) as a:
-        a.extractall(linux, filter="data")
-    # Recheck every cached tool with the archived build helper.
-    (linux / "build").mkdir()
-    for path in OUT.glob("*.tar.gz"):
-        (linux / "build" / path.name).symlink_to(path)
-    (src / "linux").symlink_to(linux / "src/linux")
+    linux = host_tree(work, checkout, src)
     host = module(linux / "integration/scriptw.py").interpreted(src)
 
     def change(old, new):

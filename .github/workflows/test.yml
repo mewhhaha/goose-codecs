@@ -23,6 +23,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y strace
       - run: python3 -m venv .venv && .venv/bin/python -m pip install -r tests/requirements.txt
       - run: .venv/bin/python tests/test_stream.py
+      - run: .venv/bin/python3 tests/profile_gzip.py
       - run: .venv/bin/python tests/test_decode.py
       - run: .venv/bin/python tests/test_brotli.py
       - run: .venv/bin/python tests/test_zstd.py
@@ -56,12 +57,12 @@ jobs:
         env:
           GOOSE_REQUIRE_RESTORED: ${{ vars.GOOSE_REQUIRE_RESTORED || '0' }}
         run: |
-          for test in test_restored test_native_restored bench_native_restored profile_restored test_live_generation test_control_stream; do
+          for test in test_restored test_native_restored bench_native_restored profile_restored test_live_generation test_control_stream bench_gzip; do
             if .venv/bin/python integration/$test.py >restored.log 2>&1; then exit 1; fi
             grep -F "REQUIRED usage" restored.log
           done
           case "$GOOSE_REQUIRE_RESTORED" in
-            0) echo '::notice::C32, C33 and C37–C43 NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
+            0) echo '::notice::C32, C33 and C37–C43 and C44 public route NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
             1)
               set -- "${GOOSE_LINUX:?private host required}" "${GOOSE_SQLITE:?private SQLite required}" "${GOOSE_STOCK_DD:?stock server required}"
               .venv/bin/python integration/test_restored.py "$@"
@@ -69,6 +70,7 @@ jobs:
               .venv/bin/python3 integration/bench_native_restored.py "$@"
               .venv/bin/python3 integration/test_live_generation.py "$@"
               .venv/bin/python3 integration/test_control_stream.py "$@"
+              .venv/bin/python3 integration/bench_gzip.py "$@"
               .venv/bin/python integration/profile_restored.py "$@"
               .venv/bin/python integration/bench_guest_stream.py "$1" --restored "$2" --oracle "$3"
               ;;

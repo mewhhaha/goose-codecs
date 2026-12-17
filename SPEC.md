@@ -1288,3 +1288,37 @@ gate. It must fail until a single native DD executable runs the same
 workload. The full entry still lacks env.dd_guest_reset after registration
 of all 22 SQL functions and both completion bindings. The staged controller
 does not exercise the full admin service, a new database or all SQL.
+
+## C44 — HTTPS B12 public gzip costs
+
+Use the C41 environment. Run `python3 tests/profile_gzip.py` in both
+profiles. Also run `python3 integration/bench_gzip.py` with the three C41
+paths for the restored public route. CI runs the first and requires the
+second under GOOSE_REQUIRE_RESTORED=1. Use HTTPS 002cceb B12 and the
+same pinned stock DD gzip SHA-256 as the independent wire constraint.
+Generate the 32 KiB request with Python Random(42).randbytes. Repeat it
+eight times in one response with gzip level 2 and a sync flush after
+each part. Require 262284 bytes including the trailer. Allow only the
+RFC 1952 OS byte difference (portable 255, stock 3). Use the digest
+to guard zlib output even when the distribution version changes.
+
+The direct test checks incremental decoding after every call. A temporary
+copy times complete routines and must produce the same 17 output sizes
+and wire bytes as the ordinary audited frames binary. Charge nested block
+work only once. Include all tokenization, hash insertion and search in
+match time, both selection and emission in block time and sliding history
+in fill time. Report elapsed time inside the encoder, excluding startup,
+stream construction and stdout. Never use these timings as server CPU.
+The public test instead uses uninstrumented codecs, two warmups then
+20 rounds with one and two clients. Measure the public loop and four
+persistent worker process CPU clocks together per round, divided by
+requests. Check unchanged workers, status, coding and bytes. Include
+read time in client latency and exclude Python from server CPU.
+Stock supplies the deployment backup. This measures the staged native
+side only. HTTPS B12 owns the paired stock native DD comparison.
+
+At cdcdd56 on this x86-64 workspace, direct -O2 took 7.09 ms including
+6.11 match, 0.38 block, 0.30 fill and 0.21 CRC (CPU 3). Public -O2
+on CPUs 0–3 took median 16.76 and 15.86 ms CPU per gzip request for
+one and two clients. Identity took 1.05 and 1.23 ms. The controller
+observed all 1056 emissions and 134 served requests with zero cancellations.

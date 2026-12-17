@@ -1,0 +1,97 @@
+diff --git a/src/codecs/deflate.goose b/src/codecs/deflate.goose
+index db325aa..1e1d676 100644
+--- a/src/codecs/deflate.goose
++++ b/src/codecs/deflate.goose
+@@ -125,8 +125,8 @@ fn df_dist_code(dist: i64) -> i64 {
+ struct Deflate {
+-    level: i64,
+-    good: i64, lazy: i64, nice: i64, chain: i64,
+-    max_dist: i64,               // the farthest a match reaches back (deflate_set_window_bits)
+-    state: u8,
+-    err: i64,
+-    bw: BitWriter,
++    level: i64 = 0,
++    good: i64 = 0, lazy: i64 = 0, nice: i64 = 0, chain: i64 = 0,
++    max_dist: i64 = DF_MAX_DIST,               // the farthest a match reaches back (deflate_set_window_bits)
++    state: u8 = DW_OPEN,
++    err: i64 = 0,
++    bw: BitWriter = bit_writer(),
+     // The window: [0, strstart) is history, [strstart, strstart +
+@@ -134,10 +134,10 @@ struct Deflate {
+     // being gathered starts (< 0 once it slid out: it cannot be stored).
+-    strstart: i64, lookahead: i64, block_start: i64, block_bytes: i64,
+-    match_length: i64, match_start: i64, prev_length: i64, prev_match: i64,
+-    match_available: bool,
+-    total_in: i64,
+-    ntok: i64,
+-    lit_freq: i64[286], dist_freq: i64[30],
+-    tokens: u32[16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
+-    dict: u8[..32768],          // the preset dictionary's last 32 KiB, for reset
++    strstart: i64 = 0, lookahead: i64 = 0, block_start: i64 = 0, block_bytes: i64 = 0,
++    match_length: i64 = 2, match_start: i64 = 0, prev_length: i64 = 2, prev_match: i64 = 0,
++    match_available: bool = false,
++    total_in: i64 = 0,
++    ntok: i64 = 0,
++    lit_freq: i64[286] = [0; 286], dist_freq: i64[30] = [0; 30],
++    tokens: u32[16384] = [0; 16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
++    dict: u8[..32768] = [],          // the preset dictionary's last 32 KiB, for reset
+     // Both tables hold positions relative to a common origin, always
+@@ -145,9 +145,9 @@ struct Deflate {
+     // lookup. Expired positions and DF_NIL both decode below zero.
+-    chain_base: i64,
++    chain_base: i64 = 0,
+     // High byte of the most recent inserted position by low 18 prefix
+     // bits. Collisions can only make a candidate appear more recent.
+-    recent: u8[262144],
+-    head: i32[32768],
+-    prev: i32[32768],
+-    window: u8[65536],
++    recent: u8[262144] = [0; 262144],
++    head: i32[32768] = [-1; 32768],
++    prev: i32[32768] = [-1; 32768],
++    window: u8[65536] = [0; 65536],
+ }
+@@ -158,9 +158,3 @@ struct Deflate {
+ fn deflate_writer(level: i64) -> Deflate {
+-    var w = Deflate {
+-        level: level, good: 0, lazy: 0, nice: 0, chain: 0, max_dist: DF_MAX_DIST, state: DW_OPEN, err: 0, bw: bit_writer(),
+-        strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
+-        match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
+-        total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
+-        dict: [], chain_base: 0, recent: [0; 262144], head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
+-    };
++    var w = Deflate {};
+     deflate_set_level(w, level);
+diff --git a/src/codecs/owner.goose b/src/codecs/owner.goose
+index 57ff5cb..f37fc96 100644
+--- a/src/codecs/owner.goose
++++ b/src/codecs/owner.goose
+@@ -6,2 +6,3 @@ import codecs.http;
+ import codecs.stream;
++import codecs.deflate;
+ import codecs.brotli;
+@@ -38,3 +39,3 @@ fn encoder_new(s: Owner&, i: i64, kind: i64) -> bool {
+         // or can be appended. No live stream ever changes its index.
+-        if index == s.def.len { s.def.push(encoder(kind)); }
++        if index == s.def.len { s.def.push(Encoder {kind: kind}); codecdf::deflate_set_level(s.def[index].writer,2); if kind == ZLIB { s.def[index].checksum = 1; } }
+         else { restart_http(s.def[index],kind); }
+diff --git a/src/codecs/stream.goose b/src/codecs/stream.goose
+index 8744a28..85aa5dc 100644
+--- a/src/codecs/stream.goose
++++ b/src/codecs/stream.goose
+@@ -15,4 +15,4 @@ struct Encoder {
+     kind: i64,
+-    writer: codecdf::Deflate,
+-    checksum: u32,
++    writer: codecdf::Deflate = codecdf::Deflate {},
++    checksum: u32 = 0,
+     started: bool = false,
+diff --git a/tests/profile_gzip.py b/tests/profile_gzip.py
+index 87c6cb0..f4a8fb7 100644
+--- a/tests/profile_gzip.py
++++ b/tests/profile_gzip.py
+@@ -104,3 +104,3 @@ fn main() {
+
+-C60 = "578d707622995b8b4593ae70a1faaecf3dc60570"
++C60 = "9d2b57f1edab71b953d232189c358918b91618e7"
+ C59 = "d411cd43dd67203d1082506ceb5a2e69d4bbfaf6"

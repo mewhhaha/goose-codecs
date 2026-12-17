@@ -35,6 +35,11 @@ See [private bytes and the mapping breakdown](SPEC.md#c65-attribution),
 [process-tree samples](C65.tsv), [isolated writer allocations](C65-owner.tsv)
 and [reproduction](SPEC.md#c65-reproduction).
 
+The [writer initialization trial](SPEC.md#c66--rejected-writer-initialization-trial)
+saved about 4 MiB in release. Its CPU advantage disappeared under
+concurrent load and its release throughput trailed C64 in both series.
+The shipped source keeps C64.
+
 ### C64 · Fewer idle gzip writers
 
 DD cycles through eight route IDs per encoder process. Previously a

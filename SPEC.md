@@ -2631,3 +2631,70 @@ term, evaluate writable storage directly in the owner and live-page
 cost per concurrent stream under the same queue and reset rules.
 Require a matched CPU and memory improvement without sacrificing
 release throughput, p95, format or ownership before adopting a change.
+
+## C66 — Rejected writer initialization trial
+
+Keep C64 on the package path. The [isolated patch](docs/experiments/C66.diff)
+moves the same initial field values onto the struct and constructs an
+owner slot directly before configuring level two. It removes the nested
+full-writer return from this path. This tests an allocation hypothesis.
+It is excluded from the package and has no effect on the served codec.
+It also leaves a different internal level field on invalid constructor
+arguments. Both branches reject those arguments. Avoid carrying that
+difference or a second set of initialization rules into a future design.
+
+For reproduction apply the patch with git apply in a disposable checkout
+of 052a52e92b7e2ec26b88c995c1f91f3749472ce5. Use the same dependencies,
+commands and assertions as C65. Run integration/memory_owner.py --compare
+on CPU 4. For latency use the C64 reproduction unchanged, with the
+two profiles concurrent on disjoint CPU pairs, followed by release on
+its own. Only in this experiment the patch redirects the --c60 selector
+to the exact C64 implementation 9d2b57f1edab71b953d232189c358918b91618e7.
+Check that 9d2b57f is the printed prior arm. For the memory table
+rename the instrument's C64 arm to trial. The trial passed both direct
+profiles' 18 stream tests and the owner probe. The stock DD and zlib
+wire checks use the same eight flushes as C64.
+
+* [First admission CPU](C66-owner.tsv) uses 31 pairs of fresh processes
+  per profile, alternating order. Time the process CPU interval from
+  acknowledging the loaded input through the first writer's reply.
+  This includes the marker I/O. Median fast fell from 1.214 to 0.864 ms
+  (30/31 wins), release from 1.958 to 1.058 ms (29/31). First admission
+  increased anonymous PSS by 2024 KiB in both trial profiles.
+* [Process-tree samples](C66-memory.tsv) repeated C65 in new paired
+  launches. Trial gzip peaks of 156190 KiB fast and 187140 release
+  were 5386 and 3993 KiB below the respective C65 runs. The two owners'
+  combined private memory after gzip drain fell from 14352 to 8952 KiB
+  fast and 12936 to 8952 release. These observations identify an
+  initialization cost beyond the persistent live arrays, without
+  claiming every anonymous page is a writer.
+* [Matched traffic](C66.tsv) uses the C64 columns. Restored is the trial.
+  ELF size held at 20281068 bytes fast and fell 8192 bytes in release.
+  Each aggregate below covers 720 checked two-client gzip responses per
+  arm, with equal counts across A, B and C. Entries are **trial / C64 /
+  native stock DD**. Inspect the TSV for each latency distribution
+  and the identity and neighboring controls.
+
+| Profile | Run | CPU ms/response | Requests/s |
+|---|---|---:|---:|
+| Fast | Paired | 12.137 / 11.426 / 9.415 | 112.59 / 123.13 / 149.55 |
+| Release | Paired | 8.463 / 8.209 / 9.219 | 160.10 / 167.79 / 156.16 |
+| Release | Serial | 7.219 / 7.363 / 8.735 | 189.68 / 190.44 / 169.37 |
+
+The paired release trial used 3.1% more CPU per request than C64
+and lost throughput. The serial CPU ordering reversed, but the
+serial rate also trailed C64. Trial p95 improved over C64 in four
+of six release rounds. In paired B it rose from 13.433 to 15.530 ms
+and in serial B from 12.381 to 12.572 ms. These are shared-host
+observations. They do not prove a causal throughput regression or a
+repeatable overall gain. Retain the C64 owner and exact writer.
+
+The smallest next dependency for the writer is a direct-backend
+construction probe that exposes how many full Deflate values are
+materialized during append, with a way to initialize the destination
+once under the existing reset contract. Merely marking constructors
+inline or replacing push with resize plus fill gave the same first
+admission footprint. Growing without a fill value traps. Keep this
+separate from the larger file-backed release cost. A per-function
+mapping of AOT text to resident executable pages would identify what
+to address there. No compiler, Linux, DD or deployment changes here.

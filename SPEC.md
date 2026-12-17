@@ -1468,3 +1468,43 @@ The remaining gzip CPU gap was about 2.7 ms at both concurrency levels.
 The comparison includes the producer and packet path, excluding TLS.
 Measure producer CPU and queue copies separately on this identical
 workload before attributing the difference to either layer.
+
+## C48 — executor-owned DD encoders
+
+Use Linux 5e710baf615d9a952e5b0ee79dc5b69b424b8e49 and DD ca6dff2.
+Run `python3 integration/test_owner.py ../goose-linux` with the C41
+environment in both profiles. GOOSE_REQUIRE_LINUX=1 requires this
+private check. The Linux build auditor checks the direct tool trace
+and static ELF independently. The test invokes DD's encode_work with
+the same provider used by integration/dd_owner.py in the server selector.
+
+* Replace all three C calls with typed native Goose operations. Two
+  persistent executors own up to eight live codec states each. Slot
+  storage is reused only after a full codec reinitialization. A short
+  output or failed write invalidates the stream. No pointer or reusable
+  instance ID crosses a queue. Templates for both contexts live only
+  in the disposable DD tree.
+* Serialize assignments in the event loop. Bind the rotating operation
+  token to connection index, TCP generation, JS sid, Scriptw slot and
+  codec. Terminal work and failure release in the worker. A disconnect
+  after a completion sends a FIFO drop. While a part is in flight DD
+  owns cancellation at completion. Ignore stale drops, reject duplicate
+  submissions and check the operation and fragment number before taking
+  credit. Drain before shutdown and join both owners.
+* Preserve DD's 16 reservations and 16 MiB buffered admission. Apply a
+  16 MiB per-job ceiling to stream parts. Oversize parts produce a failed
+  result with no final chunk. Split input and output into at most 49,152
+  data bytes per frame, one credit per operation. Keep the 65,536 byte
+  queue limit. Reuse page chains for fragments, independent of stream
+  length. The worker assembles one whole DD job before calling the
+  bounded writer. Peak storage depends on admitted bytes and concurrency.
+  This is not a 48 KiB per-request memory claim.
+* Require eight cycles of full saturation, refusal of a seventeenth
+  route, duplicate cancellation, stale generation handling and clean
+  joins. For each negotiated codec independently decode two JS parts
+  of 270,123 bytes each and a buffered HTTP response of the same size.
+  Check HTTP headers and content length. Exercise oversize rejection
+  after a stream is active. Both direct profiles passed locally.
+
+C48 tests the job boundary. Public socket timing, full-server binding
+and a real JS runtime remain distinct integration gates.

@@ -203,3 +203,7 @@ Add `--native-stock /path/to/native/out/dd_server` to the C44 public
 benchmark. Both processes start with the same backup and serve the same
 eight-part workload. See C47 for the static SQLite oracle build and
 the measured CPU, latency and throughput gap.
+
+[C48](SPEC.md#c48--executor-owned-dd-encoders) exercises the shared
+DD encoder service on two forked workers, including fragmented jobs,
+cancellation, stale replies and independently decoded HTTP bytes.

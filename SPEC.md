@@ -2698,3 +2698,88 @@ admission footprint. Growing without a fill value traps. Keep this
 separate from the larger file-backed release cost. A per-function
 mapping of AOT text to resident executable pages would identify what
 to address there. No compiler, Linux, DD or deployment changes here.
+
+## C67 — Can the DD standalone linker replay C65?
+
+**Blocked at the private embedding ABI in both profiles.** Keep C65's
+measurements. Changing only the bootstrap reproduced the entire C65
+static ELF byte for byte. Changing to DD's staged linker failed before
+a second server existed. There is no matched comparison of executable
+PSS, throughput, p95 or gzip bytes against stock for that change.
+
+[C67.tsv](C67.tsv) records local Linux x86-64 artifact SHA256s, file
+sizes in bytes and exit status for each link. A dash means no output.
+The driver column identifies the source used with each build's staging
+and private bindings. The two server inputs have different purposes.
+
+* C65 uses the exact retained memory64 modules from [the tree
+  measurements](#c65-reproduction), with the staged trusted driver
+  based on wtime `b7bbde582cb0343fb404662cf60cf46708744858`.
+* [DD 6652f2e](https://github.com/mewhhaha/dd/blob/6652f2e236363ac3b115a9969179ca7e2efc3479/docs/development.md#standalone-goose-server)
+  uses a separate server module and a driver based on wtime
+  `97083c2f4c32afbf850ee963f9d2c0185f1ca803`. Its provider pins are
+  Linux `dc6550a698bcf52bcbe18fa915463c539918f0ce`,
+  codecs `96d14e9efafcd549f9ce891a99549c5d84675550`,
+  SQLite `603c14114abf615f1bafcb4ff0bd4a524aecfe04` and
+  HTTPS `4a453fc1162b1721cc5c22c2e1833b8b34b4a19a`.
+
+On a disposable checkout with those providers, run
+`./build.sh test-goose-server`, save both outputs, then run
+`GOOSE_OPT=-O0 ./build.sh test-goose-server`. Both passed the standard
+loopback suite locally, including gzip, WebCrypto, KV, Memory, HTTPS,
+restart, rollback, cache recovery and SQLite integrity. The trace
+showed goosew v2026.6-2 direct Wasm, memory64, wtime-aot v0.17.0
+building the trusted linker and that linker building the server.
+Both server ELFs had three LOAD segments, no interpreter and no
+dynamic section (`readelf -lW` and `readelf -dW`). Build tools still
+use glibc. DD's standard hosted CI omits this opt-in target.
+
+### Replay the two stages separately
+
+Keep input modules and trusted tools in private scratch storage only.
+For each profile retain DD's temporary `result/linker` and
+`result/linker.wasm` during the link. The fast linker here came from
+a second `server-goose` build whose outputs matched the test build.
+For C65, retain the temporary driver Wasm or regenerate it in the
+same staged tree with the `w.build_goose` call in
+[Linux native_build.py](https://github.com/mewhhaha/goose-linux/blob/5e710baf615d9a952e5b0ee79dc5b69b424b8e49/integration/native_build.py#L146).
+Check the hashes in the table before replay. Use absolute paths to
+the pinned Linux x64 bootstraps and captured files. The bootstrap
+executable SHA256s were `e246332fec716c94f7ef195bd2154620c626a3710e57709d0ec57c4d05f4303f`
+(v0.14.0) and `ca0c21b0754b2de49cd01b4423ebc47478d0ad17cc617b1ada543191438a74e6`
+(v0.17.0).
+
+```sh
+set -eu
+cd "$(mktemp -d)"
+cp "$C65_WASM" native.wasm
+cp "$DD_WASM" worker.wasm
+"$BOOT14" "$C65_DRIVER_WASM" --backend x64 -o old14
+"$BOOT17" "$C65_DRIVER_WASM" --backend x64 -o old17
+chmod 700 old14 old17
+for tool in old14 old17; do
+  "./$tool" --allow-files . -- native.wasm "$tool.elf"
+  cmp "$tool.elf" "$C65_ELF"
+done
+"$DD_LINKER" --allow-files . -- worker.wasm worker.elf
+cmp worker.elf "$DD_ELF"
+rc=0
+"$DD_LINKER" --allow-files . -- native.wasm cross.elf >log 2>&1 || rc=$?
+test "$rc" = 1
+grep -Fx 'unrecognized private C import: wt_c_describe' log
+test ! -e cross.elf
+```
+
+The bootstrap change shrank the C65 **linker** from 6,369,496 to
+5,918,890 bytes in release and 4,077,496 to 3,600,506 in fast.
+The output remained 58,927,068 and 20,281,068 bytes respectively.
+Both drivers pass `cdylib=false` to `compile_x64_with_linker`.
+The v0.17.0 [compact shared-library layout](https://github.com/mewhhaha/wtime/blob/ff9b7ce939b029c04493d545e45afb56628b7979/src/aot/x64_codegen.goose#L3119-L3142)
+returns before the standalone entry point.
+
+Decoding the import and type sections found 24 distinct `env.wt_c_*`
+signatures in C65 and the same set minus `wt_c_describe(i64,i64) -> ()`
+in DD. The C65 x64 binding emits `store_describe`. DD's pinned binding
+lacks that operation. The next comparison requires a trusted emitter
+supporting the original descriptor semantics on these same inputs.
+Rebuilding a different server would change the workload.

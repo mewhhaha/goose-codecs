@@ -2048,3 +2048,48 @@ requests and emitted 6240 guest parts without cancellation. At two
 clients gzip throughput was 23.1% below stock in the edit profile and
 8.1% below in the optimized profile. The p95 gap remains in both. No
 notification or worker-count change accompanies these results.
+
+## C59 — Greedy match rejection and dense alphabets
+
+Use the C52 level-two input and flush schedule. First compare against
+`9f9678eb81e9c57401e4726fcd1deb95fc0b4541` with
+`tests/profile_gzip.py --before-filter`. This is a local direct-AOT
+encoder profile. Use `integration/bench_gzip.py --before-filter --series`
+with C47's three paths and native stock flag for the matched HTTP test.
+Do not infer HTTP throughput from the isolated profile.
+
+Every Deflate writer adds a fixed 262144-byte table. For each inserted
+three-byte prefix, index by its low 18 bits and record position bits
+8–15 with the high bit inverted. A valid match can be at most 32506
+bytes back, spanning at most 127 buckets of 256 bytes. A later colliding
+insertion within that interval also passes the test. Modular subtraction
+preserves the interval through wrap and the existing 1 MiB rebases.
+An older entry can cause an extra ordinary search. Skip chain traversal
+only on a definite miss. Keep hash links, probe budgets, token order,
+block decisions and wrapper semantics intact. Clear the table on reset.
+The HTTP owner reuses its level-two, dictionary-free writer and clears
+payload storage before accepting another stream.
+
+For at least 96 active symbols with frequencies below 256, stable
+counting sort replaces comparison sorting. Visit symbols in increasing
+order to preserve every equal-frequency tie. Retain the general sort
+for sparse alphabets and larger frequencies. Keep Huffman lengths,
+RLE, coding decisions and block boundaries observable through the
+original wire checks.
+
+The stream suite adds exact frame digests from the previous checkout
+for prefix collisions, ring wrap, the oldest match at bucket boundaries,
+fragmented targets and dense alphabets across levels 1, 2, 3, 6 and 9.
+Stock decoding must expose the expected plaintext at every flush. Run
+the ordinary live, owner, DD, staged Pen exporter, stock reference and
+detached package checks in both profiles. On the 32 MiB live gzip
+stream, sampled process RSS peaked at 2556 KiB in fast and 4688 KiB in
+release. These observations exclude the DD worker pool. Size deployments
+for the additional fixed state per resident writer, including idle slots.
+
+On the shared x86-64 runner, 65 paired trials after warmup measured
+median encoder time of 5.652 → 2.910 ms in fast and 4.321 → 2.428 ms in
+release on CPU 0. Match and token time fell from 4.513 to 2.342 ms and
+3.650 to 1.936 ms respectively. Block time fell from 0.761 to 0.293 ms
+and 0.404 to 0.249 ms. The candidate finished sooner in 64 and 63 pairs.
+Require the same 17 output lengths and all gzip bytes on every trial.

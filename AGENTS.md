@@ -92,3 +92,10 @@ Prioritize a measured application bottleneck with matched throughput, p95,
 wire and cancellation checks. Leave notification scheduling alone absent
 material repeatable evidence. Long-term release requires independently
 reviewed bounds, real consumer entry points and reproducible paired gates.
+
+For C59 and its successors, preserve exact prior framing on the matched
+traffic and include the fixed filter cost in owner capacity planning.
+Measure the remaining fast-build CPU gap with paired DD and stock traffic.
+Over time favor smaller per-stream history and independent throughput
+evidence across real inputs. Avoid fixture-specific shortcuts, weaker
+levels and speculative queue changes.

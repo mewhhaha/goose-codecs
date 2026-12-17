@@ -118,6 +118,49 @@ class StreamTest(unittest.TestCase):
             frames = b"".join(struct.pack("<I", len(b)) + b for _, b in replies)
             self.assertEqual(hashlib.sha256(frames).hexdigest(), reference)
 
+    def test_dense_tree_ties(self):
+        # Exercise both sides of the histogram cutoffs and a nonuniform
+        # alphabet that selects dynamic coding. Preserve each frame length.
+        rng = random.Random(938)
+        ops = []
+        for alphabet in (94,95,96,97,128,192,256):
+            for count in (12,64):
+                values = list(range(alphabet))*count
+                rng.shuffle(values)
+                ops.extend([(b"P",bytes(values)),(b"F",b"")])
+        ops.append((b"E",b""))
+        digest = hashlib.sha256()
+        for level in (1,2,3,6,9):
+            for _,data in self.verify(GZIP,level,ops):
+                digest.update(struct.pack("<I",len(data)))
+                digest.update(data)
+        # 9f9678e, including every push/flush boundary.
+        self.assertEqual(digest.hexdigest(),"56a0b1edebbc7ec10686b5aadabe8079837f988fd7bf08883b261c78511e7327")
+
+    def test_filter_wrap_and_aliases(self):
+        # The coarse table retains only 18 prefix bits and eight page
+        # bits. Force aliasing, distance 32506 at a bucket edge and
+        # wraparound. Fragment the target inside its first three bytes.
+        rng = random.Random(119)
+        target = b"\x01\x7f\x12" + rng.randbytes(142)
+        alias = b"\xfd" + target[1:3]
+        ops = []
+        end = 0
+        for offset in (0, 254, 255, 256, 32767, 65535):
+            padding = (offset-end) % 65536
+            ops.append((b"P", rng.randbytes(padding)+target))
+            ops.append((b"P", rng.randbytes(32506-len(target)-3)+alias))
+            ops.extend([(b"P",target[:2]),(b"P",target[2:]),(b"F",b"")])
+            end += padding + 32506 + len(target)
+        ops.append((b"E",b""))
+        digest = hashlib.sha256()
+        for level in (1,2,3,6):
+            for _,data in self.verify(GZIP,level,ops):
+                digest.update(struct.pack("<I",len(data)))
+                digest.update(data)
+        # 9f9678e, including every push/flush boundary.
+        self.assertEqual(digest.hexdigest(),"38fc0e3282e600fbc6d050f3e055f208794e89fe5de1464e3bdbb78f88e33c01")
+
     def test_history_rebase(self):
         # Cross two origin resets. Alternate fresh data with references
         # on both sides of the oldest legal position. Vary chunk edges

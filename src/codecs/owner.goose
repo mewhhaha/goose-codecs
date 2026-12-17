@@ -26,7 +26,7 @@ fn encoder_new(s: Owner&, i: i64, kind: i64) -> bool {
         else { s.zs[i] = zstd(); }
     } else {
         if i >= s.def.len { s.def.resize(i+1,encoder(kind)); }
-        else { s.def[i] = encoder(kind); }
+        else { restart_http(s.def[i],kind); }
     }
     s.kind[i] = kind;
     return true;

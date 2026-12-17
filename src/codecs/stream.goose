@@ -70,3 +70,20 @@ fn finish(e: Encoder&, out: u8[>..]&) -> i64 {
     e.finished = true;
     return 0;
 }
+
+// The HTTP owner creates only level-two writers without dictionaries.
+// Reuse that allocation in place. Clear all payload storage before
+// admitting a new stream, including when the old writer was cancelled.
+fn restart_http(e: Encoder&, kind: i64) {
+    assert(e.writer.level == 2 && e.writer.dict.len == 0);
+    codecdf::deflate_reset(e.writer);
+    e.writer.match_start = 0;
+    e.writer.prev_match = 0;
+    e.writer.window = [0; 65536];
+    e.writer.tokens = [0; 16384];
+    e.writer.prev = [-1; 32768];
+    e.kind = kind;
+    e.started = false;
+    e.finished = false;
+    e.checksum = if kind == ZLIB { 1 } else { 0 };
+}

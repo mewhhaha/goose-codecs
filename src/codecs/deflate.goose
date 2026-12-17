@@ -144,6 +144,9 @@ struct Deflate {
     // a multiple of DF_WSIZE behind window[0]. Subtract chain_base on
     // lookup. Expired positions and DF_NIL both decode below zero.
     chain_base: i64,
+    // High byte of the most recent inserted position by low 18 prefix
+    // bits. Collisions can only make a candidate appear more recent.
+    recent: u8[262144],
     head: i32[32768],
     prev: i32[32768],
     window: u8[65536],
@@ -158,7 +161,7 @@ fn deflate_writer(level: i64) -> Deflate {
         strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
         match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
         total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
-        dict: [], chain_base: 0, head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
+        dict: [], chain_base: 0, recent: [0; 262144], head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
     };
     deflate_set_level(w, level);
     return w;
@@ -230,7 +233,8 @@ fn deflate_reset(w: Deflate&) {
     w.ntok = 0;
     for k in 286 { w.lit_freq[k] = 0; }
     for k in 30 { w.dist_freq[k] = 0; }
-    for k in DF_HASH_SIZE { w.head[k] = DF_NIL; }
+    w.head = [-1; 32768];
+    w.recent = [0; 262144];
     deflate_set_level(w, level);
     // As Go's Reset: the dictionary again.
     if w.dict.len > 0 {
@@ -244,14 +248,15 @@ fn deflate_reset(w: Deflate&) {
 
 fn df_hash3(v: u32) -> i64 { return ((v * 2654435761) >> (32 - 15)); }
 
-fn df_hash(w: const Deflate&, p: i64) -> i64 {
-    let v = (w.window[p] as u32) << 16 | (w.window[p + 1] as u32) << 8 | w.window[p + 2];
-    return df_hash3(v);
+fn df_prefix(w: const Deflate&, p: i64) -> u32 {
+    return (w.window[p] as u32) << 16 | (w.window[p + 1] as u32) << 8 | w.window[p + 2];
 }
 
 // Inserts the string at p into its hash chain: the previous head.
 fn df_insert(w: Deflate&, p: i64) -> i64 {
-    let h = df_hash(w, p);
+    let key = df_prefix(w, p);
+    let h = df_hash3(key);
+    w.recent[key & 0x3ffff] = (((p + w.chain_base) >> 8) ^ 128) as! u8;
     let old = w.head[h] as i64;
     w.prev[p & (DF_WSIZE - 1)] = old as! i32;
     w.head[h] = (p + w.chain_base) as! i32;
@@ -364,21 +369,26 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
         let c = key >> 16;
         let hash = df_hash3(key);
         let head = w.head[hash];
-        // Greedy levels always probe at least four links. Compute the
-        // inclusive oldest position once, including after window slides.
-        let limit = max(0, pos - dist);
-        var cur = (head as i64) - base;
-        if cur >= limit {
+        // Every possible match lies within 32506 bytes, at most 127
+        // buckets of 256 bytes back, even across a 16-bit wrap. A rebase
+        // subtracts a multiple of 65536. A stale hit costs a normal probe.
+        // Bias by 128 so a zero-filled table starts out cold.
+        let bucket = ((pos + base) >> 8) ^ 128;
+        let last = w.recent[key & 0x3ffff];
+        if ((bucket - last) & 128) == 0 {
+            let limit = max(0, pos - dist);
+            var cur = (head as i64) - base;
             var left = depth;
-            while w.window[cur] != c {
+            while cur >= limit && w.window[cur] != c {
                 left--;
                 cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
-                if cur < limit || left == 0 { break; }
+                if left == 0 { break; }
             }
             if cur >= limit && left > 0 { break; }
         }
         w.prev[pos & (DF_WSIZE - 1)] = head;
         w.head[hash] = (pos + base) as! i32;
+        w.recent[key & 0x3ffff] = bucket as! u8;
         w.tokens[token] = c;
         w.lit_freq[c]++;
         pos++;
@@ -497,20 +507,48 @@ fn df_build_lengths(freq: const i64[:], maxbits: i64, lengths: u8[:]) {
     for k in n { lengths[k] = 0; }
     var a: SymFreq[288] = [SymFreq { freq: 0, sym: 0 }; 288];
     var used: i64 = 0;
+    var peak: i64 = 0;
     for k in n {
         if freq[k] > 0 {
-            a[used] = SymFreq { freq: freq[k], sym: k };
             used++;
+            peak = max(peak, freq[k]);
         }
     }
     if used == 0 { return; }
-    if used == 1 {
-        let s = a[0].sym;
-        lengths[s] = 1;
-        lengths[if s == 0 { 1 } else { 0 }] = 1;
-        return;
+    // A dense alphabet with small counts can be ordered in linear time.
+    // Inserting by ascending symbol preserves the comparison sort's ties.
+    if used >= 96 && peak < 256 {
+        var next: i64[256] = [0; 256];
+        for k in n { next[freq[k]]++; }
+        var offset = 0;
+        for count in 1..peak + 1 {
+            let nsyms = next[count];
+            next[count] = offset;
+            offset += nsyms;
+        }
+        for k in n {
+            let count = freq[k];
+            if count > 0 {
+                a[next[count]] = SymFreq { freq: count, sym: k };
+                next[count]++;
+            }
+        }
+    } else {
+        var j = 0;
+        for k in n {
+            if freq[k] > 0 {
+                a[j] = SymFreq { freq: freq[k], sym: k };
+                j++;
+            }
+        }
+        if used == 1 {
+            let s = a[0].sym;
+            lengths[s] = 1;
+            lengths[if s == 0 { 1 } else { 0 }] = 1;
+            return;
+        }
+        sort(a[..used]) { x, y => x.freq < y.freq || (x.freq == y.freq && x.sym < y.sym) };
     }
-    sort(a[..used]) { x, y => x.freq < y.freq || (x.freq == y.freq && x.sym < y.sym) };
     // Moffat-Katajainen: a[i].freq becomes the depth of the i-th symbol.
     var key: i64[288] = [0; 288];
     for k in used { key[k] = a[k].freq; }

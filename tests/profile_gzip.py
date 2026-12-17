@@ -102,6 +102,7 @@ fn main() {
 """
 
 
+BEFORE_FILTER = "9f9678eb81e9c57401e4726fcd1deb95fc0b4541"
 BEFORE_SLIDE = "34e13266129ea08cb85f74ec1de9fe791c34f098"
 BASE = "df9b3967f2e7cbc2e441c75cf3fb056629191ee5"
 
@@ -175,8 +176,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--compare", action="store_true", help="require local git history at "+BASE)
     parser.add_argument("--before-slide", action="store_true", help="compare with "+BEFORE_SLIDE)
+    parser.add_argument("--before-filter",action="store_true",help="compare with "+BEFORE_FILTER)
     args = parser.parse_args()
+    if args.before_filter:
+        BASE = BEFORE_FILTER
     if args.before_slide:
         BASE = BEFORE_SLIDE
     with tempfile.TemporaryDirectory() as tmp:
-        profile(Path(tmp), args.compare or args.before_slide)
+        profile(Path(tmp), args.compare or args.before_slide or args.before_filter)

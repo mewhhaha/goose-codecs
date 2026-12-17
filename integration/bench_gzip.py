@@ -131,8 +131,8 @@ def measure(ev, ports, cohorts, rounds, splits, single):
         cpu_ms, times, ns = zip(*batches)
         wall = sorted(x for group in times for x in group)
         assert len(wall) == rounds*clients*cohorts
-        print("series", name, mode, clients, "CPU min/median/max, pooled wall p95 (ms), req/s",
-              *(round(x, 3) for x in (min(cpu_ms), median(cpu_ms), max(cpu_ms),
+        print("series", name, mode, clients, "CPU min/median/max, pooled wall p50/p95 (ms), req/s",
+              *(round(x, 3) for x in (min(cpu_ms), median(cpu_ms), max(cpu_ms), median(wall),
                                        wall[math.ceil(.95*len(wall))-1], len(wall)*1e9/sum(ns))))
         if name == "restored":
             baseline = samples['dual' if single else profile_gzip.BASE[:7],mode,clients]
@@ -216,6 +216,12 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if "--before-filter" in args:
+        if set(args) & {"--compare", "--before-slide", "--single"}:
+            raise SystemExit("choose one baseline")
+        args.remove("--before-filter")
+        profile_gzip.BASE = profile_gzip.BEFORE_FILTER
+        args.append("--compare")
     single = "--single" in args
     if single:
         args.remove("--single")
@@ -243,6 +249,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--single] [--series] [--split|--queue]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--single] [--series] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
          compare=compare, series=series, split=split, queue=queue, single=single)

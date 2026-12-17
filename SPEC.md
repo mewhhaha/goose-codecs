@@ -591,3 +591,53 @@ The gate deliberately uses a test-only socket adapter. The production
 DD event loop, independent encoding pool, shared-memory workers and
 native continuations remain release gates. The Wasm guest produces
 its entire bounded body before network delivery starts.
+
+### C27. Whole-request DD comparison
+
+`GOOSEW_DAEMON=0 GOOSE_OPT=-O2 taskset -c 0,1 python3 integration/bench_transport.py ../goose-linux`
+
+Repeat with -O0. Choose two allowed CPUs. This requires C26's private
+pin and test dependencies. For the independent stock executable use
+Debian 13, GCC 14.2, pkg-config, git, SQLite 3.46.1, libcurl 8.14.1,
+OpenSSL 3.5.7 and the C25 codec headers and versions. A fresh run can
+take several minutes. The driver first audits the candidate, then
+runs DD's original build.sh server with DD_BUILD_NATIVE_GUEST=0 in
+a second extraction of the same hash-verified DD archive. DD verifies
+Scriptw cb962733. The same verified goosew release is used. Only the
+independent stock server uses DD's C build and host libraries. It uses
+the standard public CompiledWasm path, which needs no native guest
+extension. An optional --oracle accepts only the exact SHA256-pinned
+reference build recorded in the script. The stock process uses a
+disposable data directory, a fresh local control token and loopback
+listeners. No stock binary or generated guest is distributed.
+
+The candidate loads the same generated dd_fetch guest via L22. The
+guest SHA256 is 3966150bd2cb96da0a7b62665a834c0435073ee0280e0a35d7a519762b56f4ae.
+Both servers receive the same POST, headers and first 49152 bytes of
+DD's web runtime. Require status 200, expected media type, negotiated
+coding and all 393216 decoded bytes for every exchange. The guest only
+uses the request body. The staging adapter omits production routing
+and storage, uses the Scriptw interpreter queue and sends 32 KiB
+flushed chunks. Stock DD negotiates a buffered response. Payload bytes
+exclude HTTP framing. Latency includes connection setup through the
+last response byte. Decoding and comparison occur outside timing.
+No persistent HTTP connections or timing pass thresholds.
+
+For each coding, warm each server once, then alternate ordering over
+three trials of two concurrent clients with eight requests per client.
+Report median aggregate decoded MiB/s and median and nearest-rank p95
+in milliseconds across 48 timings per server. An illustrative -O2
+run on AMD EPYC 9V74 used CPUs 0 and 1. Each server served 245 requests.
+The numbers below are for the encoder at 925ea86.
+
+| Coding | Stock / staged payload bytes | Stock / staged MiB/s | Stock / staged p50 ms | Stock / staged p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| identity | 393216 / 393216 | 16.78 / 18.63 | 42.27 / 38.64 | 57.75 / 53.94 |
+| gzip | 117332 / 116661 | 16.93 / 15.31 | 43.17 / 48.62 | 64.72 / 62.21 |
+| deflate | 117320 / 116649 | 16.74 / 14.26 | 43.81 / 50.43 | 63.12 / 70.10 |
+| br | 28561 / 109464 | 17.24 / 12.51 | 43.16 / 55.53 | 64.13 / 75.72 |
+| zstd | 31376 / 28619 | 16.53 / 15.03 | 44.29 / 46.55 | 68.55 / 66.79 |
+
+Brotli's missing cross-block search stands out on this repeated input.
+The sample is too small to establish service tail latency or release
+parity. The full DD event loop still has to run under direct AOT.

@@ -47,7 +47,7 @@ jobs:
         run: |
           .venv/bin/python integration/test_transport.py
           .venv/bin/python integration/test_guest_stream.py
-      - run: echo '::notice::C25 and C27 NOT RUN here. Requires private goose-linux and Debian oracles. See SPEC.md.'
+      - run: echo '::notice::C25, C27 and C30 NOT RUN here. Requires private goose-linux and Debian oracles. See SPEC.md.'
       - run: .venv/bin/python integration/bench_dd.py
       - run: .venv/bin/python integration/test_pen.py
       - name: Record private compatibility gate

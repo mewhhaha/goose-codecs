@@ -71,8 +71,8 @@ def control(port, method, path, headers=None, body=b""):
 
 
 @contextmanager
-def stock(exe, guest):
-    # Exercise DD's normal CompiledWasm deployment in a disposable local DB.
+def stock(exe, guest, *, scriptw=False):
+    # Exercise the selected DD worker deployment in a disposable local DB.
     # No persistent config, repository credentials or external listener.
     with tempfile.TemporaryDirectory() as tmp:
         token = secrets.token_hex(20)
@@ -82,8 +82,10 @@ def stock(exe, guest):
         args = [exe, "--bind-public-addr", f"127.0.0.1:{pub}",
                 "--bind-private-addr", f"127.0.0.1:{priv}", "--private-token", token,
                 "--public-base-domain", "example.com", "--data-dir", Path(tmp) / "data"]
-        with subprocess.Popen(args, cwd=tmp, env={"DD_SCRIPTW_NATIVE": "0",
-                                                  "PATH": os.environ["PATH"]}) as p:
+        env = {"DD_SCRIPTW_NATIVE": "0", "PATH": os.environ["PATH"]}
+        if scriptw:
+            env.update(DD_SCRIPTW_IDLE_MS="0", DD_SCRIPTW_THREADS="1", DD_SCRIPTW_TIMEOUT_MS="12000")
+        with subprocess.Popen(args, cwd=tmp, env=env) as p:
             try:
                 for _ in range(160):
                     if p.poll() is not None:
@@ -100,6 +102,10 @@ def stock(exe, guest):
                        "config": {"public": True, "cache": {"enabled": False}, "bindings": []},
                        "server_modules": [{"path": "worker.wasm", "type": "CompiledWasm",
                                            "content_base64": base64.b64encode(guest).decode()}]}
+                if scriptw:
+                    obj["source"] = guest.decode()
+                    obj["config"]["runtime"] = "scriptw"
+                    obj["server_modules"] = []
                 status, body = control(priv, "POST", "/v1/deploy",
                                        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                                        json.dumps(obj).encode())

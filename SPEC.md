@@ -727,3 +727,54 @@ This staged consumer covers streamed Scriptw responses. Buffered bodies
 still have separate C9 and C23 gates. No shared-address-space thread,
 native guest switch, production deployment, full DD link or automatic
 integration of the private host into the single-repository CI is claimed.
+
+### C30. Matched streaming guest profile against stock DD
+
+Use C27's pinned oracle prerequisites and C29's private host, for example
+
+```sh
+GOOSEW_DAEMON=0 GOOSE_OPT=-O2 taskset -c 0,1 python3 integration/bench_guest_stream.py ../goose-linux
+```
+
+Repeat with -O0. Use two permitted CPUs. Supply `--oracle /path/to/dd_server`
+only for the SHA-verified C27 stock artifact. The stock server alone uses
+the independent C toolchain. Deploy the same JS to a disposable loopback
+control database. Force the interpreter, one permit, zero idle retention
+and a 12 second deadline on both sides. Warm each coding, require decoded
+timer output before the next application chunk and measure three alternating
+batches of two clients each making three connections. The guest pulls eight
+copies of the first 32768 bytes of DD's dd_web_runtime.js per response.
+Verify the exact decompressed bytes of every application chunk after timing.
+Count encoded payload excluding HTTP framing. Report median batch throughput,
+median time to receive the first complete wire chunk and p50/p95 completion
+for the 18 exchanges per coding. The harness also checks the stock slow
+reader, guest error, reset and subsequent success outside the measurements.
+
+Before the aligned-flush change, on the shared host with CPUs 0 and 1,
+the optimized direct cold build took 14.61 s for 20,915,686 Wasm bytes
+and a 54,659,266 byte static host. Guest SHA256 was
+`fcb77302a99ed82e933e2d2eed051d3b162d93a22e285537cead398727f6c21d`.
+
+| Coding | Stock / staged bytes | MiB/s | First chunk ms | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| identity | 262144 / 262144 | 1.61 / 0.54 | 216 / 629 | 308 / 931 | 476 / 1036 |
+| gzip | 74622 / 74151 | 1.61 / 0.55 | 221 / 612 | 314 / 918 | 374 / 1280 |
+| deflate | 74610 / 74139 | 1.48 / 0.52 | 232 / 479 | 328 / 996 | 410 / 1287 |
+| br | 9421 / 9057 | 1.64 / 0.56 | 214 / 614 | 304 / 899 | 333 / 983 |
+| zstd | 9968 / 9532 | 1.64 / 0.56 | 168 / 611 | 304 / 897 | 409 / 1248 |
+
+Neither coding selection nor Brotli alone explains the host-wide latency
+gap. It is already present on identity. The first complete chunk includes
+guest execution and process scheduling. Profile interpreter and host
+transfer costs before attributing the difference to encoder speed.
+The reference uses native threads with the stock event loop and the
+candidate uses the selected DD poll path with process queues. The
+reference has more available Scriptw slots. The candidate sets a small
+socket buffer to force short writes. The sample cannot establish tail
+latency parity. C27's longer-distance data remains a separate workload.
+
+The -O0 run took 9.09 s to build and returned identical coded sizes.
+Across the five modes staged throughput was 0.65–0.68 MiB/s and stock
+was 1.53–1.60 MiB/s. Both candidate profiles completed 100 requests,
+including 90 overlapping requests, with zero cancellations. Keep both
+profiles until instruction-level profiling explains this inversion.

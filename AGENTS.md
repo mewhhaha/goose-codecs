@@ -7,6 +7,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   goosew direct Wasm → wtime-aot. Prove DD chunk and Pen export behavior against
   disposable pinned consumer trees, with bounded output and explicit fallback.
   Prove bounded gzip decoding at the HTTPS worker boundary with independent TLS fixtures.
+  Pin real DD wire responses and compare HTTPS worker results with the independent libcurl path.
   Check bounded Brotli decoding against stock and real WOFF2 data.
   Exercise bounded Zstandard decode across window wraps, stock flushes and frame sequences.
   Verify direct decoding alongside stock checks on DD and Pen output.
@@ -22,6 +23,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   history across jobs and track memory per concurrent response. Extend the bounded decoder
   contract to additional consumer adapters with independent malformed-stream tests.
   Preserve delivery semantics through eventual native threads and suspended guest continuations.
+  Test end-to-end flow control and cancellation through a live TLS relay before claiming proxy parity.
 
 Ship small verified parts of that architecture. Where a shortcut would duplicate,
 delay or force rework of the durable design, skip it and explain why in the

@@ -929,3 +929,22 @@ The -O0 candidate measured 1.57–1.67 MiB/s. These small samples are
 sensitive to scheduling. With 18 timed requests per mode p95 is the
 maximum. The optimized run still shows a tail latency gap. Earlier C30
 and C31 measurements predate L28 and used the in-memory route.
+
+### C34. Staged producer to HTTPS DD worker
+
+Use [the producer contract](HTTPS_PRODUCER.md). Both profiles must
+generate the same pinned 15 wire records, including incomplete HTTP
+responses in each representation. Verify the production of each chunk
+with the C29 stock decoders. Independently verify complete TLS replay
+against DD's libcurl adapter, including header and body parity. Require
+a deterministic error for truncated responses. The second half uses the
+pinned HTTPS worker's vendored decoders. Test the current codec sources
+separately with C29 and the decoder gates.
+
+Local -O0/fast and -O2/release runs produced byte-identical manifests
+and records, ten matching complete results and five incomplete-response
+errors per profile. The producer trace found no C compiler or object
+inputs. CI checks both missing-argument failures. GOOSE_REQUIRE_LINUX=1
+requires capture. GOOSE_REQUIRE_HTTPS_WIRE=1 requires capture and replay,
+with runner paths GOOSE_LINUX and GOOSE_HTTPS. Without these flags CI
+reports omitted coverage. No checkout permissions have been added.

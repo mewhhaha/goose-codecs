@@ -153,3 +153,6 @@ negotiated modes. See C32 in SPEC.md for its three required inputs.
 For restored DD workloads see [the profile](integration/profile_restored.py)
 and [the stock comparison](integration/bench_guest_stream.py) with
 `--restored`. C33 in SPEC.md defines the timing boundaries and pinned controls.
+
+[Export and replay DD responses over TLS](HTTPS_PRODUCER.md) to compare
+the staged stream producer with the pinned goose-https DD client.

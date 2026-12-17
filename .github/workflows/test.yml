@@ -70,3 +70,28 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+      - name: Check DD producer and HTTPS replay prerequisites
+        env:
+          GOOSE_REQUIRE_LINUX: ${{ vars.GOOSE_REQUIRE_LINUX || '0' }}
+          GOOSE_REQUIRE_HTTPS_WIRE: ${{ vars.GOOSE_REQUIRE_HTTPS_WIRE || '0' }}
+        run: |
+          for test in https_producer https_wire; do
+            if .venv/bin/python integration/$test.py >producer.log 2>&1; then exit 1; fi
+            grep -F "REQUIRED usage" producer.log
+          done
+          case "$GOOSE_REQUIRE_HTTPS_WIRE" in
+            0) echo '::notice::C34 TLS replay NOT RUN. Requires pinned private goose-https and goose-linux.' ;;
+            1) : "${GOOSE_HTTPS:?private HTTPS checkout required}" ;;
+            *) exit 1 ;;
+          esac
+          if [ "$GOOSE_REQUIRE_LINUX" = 1 ] || [ "$GOOSE_REQUIRE_HTTPS_WIRE" = 1 ]; then
+            records=$(mktemp -d)/records
+            .venv/bin/python integration/https_producer.py "${GOOSE_LINUX:?private host required}" "$records"
+            if [ "$GOOSE_REQUIRE_HTTPS_WIRE" = 1 ]; then
+              profile=release
+              if [ "$GOOSE_OPT" = -O0 ]; then profile=fast; fi
+              .venv/bin/python integration/https_wire.py "$GOOSE_HTTPS" "$records" "$profile"
+            fi
+          else
+            echo '::notice::C34 producer NOT RUN. Requires private goose-linux.'
+          fi

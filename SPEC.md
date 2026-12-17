@@ -1268,7 +1268,7 @@ Use the C41 environment and arguments with
 `integration/test_control_stream.py`. GOOSE_REQUIRE_RESTORED=1 requires
 this test too. Both private checkouts must contain the exact commits,
 including SQLite 2bb7bbe4db518ec5ca0e2b5360866fad23d6e736 and Linux
-bac5862c720f3a24420dce482e60d14d148af456. Linux L43
+5a66fd24474949f6e892d2d2bd07352cfe92c3c8. Linux L43
 audits the separate memory64 control owner and the staged DD public loop.
 Goose creates control.db and its first public version in an empty directory.
 Stock DD reopens committed versions. Goose reinitializes WAL sidecars.
@@ -1352,3 +1352,21 @@ gzip request (one and two clients). Identity measured 1.33 and
 runs on shared hardware. These samples establish the direction here.
 They do not establish parity with the native stock server or measure
 TLS. Repeat HTTPS B12 with the new producer pin for that comparison.
+
+## C45 — two Scriptw lanes on a shared executor
+
+Run C43 with `--core` before the three paths. Use the same Linux
+5a66fd2 pin for both selectors. GOOSE_REQUIRE_RESTORED=1 requires both
+and uses the existing read-only prerequisites. C41 and C44 retain
+separate pins. L47 moves native acquisition to the receiving executor.
+Require three child processes for each committed generation (two encoder
+workers and one script_core), and exactly one shared completion counter.
+The ordinary C43 gate still expects four. Never infer pool size from
+the observed number.
+
+Both local profiles passed all five modes with each configuration,
+including live old and new responses and all six deployment observations.
+The supervisor never owns the generation's counter. The retired pool
+must vanish and the active pool must not retain the control or listener
+socket. This tests committed public route selection and trailers.
+Post-fork cache fills and the unified DD admin server remain unavailable.

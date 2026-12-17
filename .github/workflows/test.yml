@@ -62,7 +62,7 @@ jobs:
             grep -F "REQUIRED usage" restored.log
           done
           case "$GOOSE_REQUIRE_RESTORED" in
-            0) echo '::notice::C32, C33 and C37–C43 and C44 public route NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
+            0) echo '::notice::C32, C33 and C37–C43, C45 and C44 public route NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
             1)
               set -- "${GOOSE_LINUX:?private host required}" "${GOOSE_SQLITE:?private SQLite required}" "${GOOSE_STOCK_DD:?stock server required}"
               .venv/bin/python integration/test_restored.py "$@"
@@ -70,6 +70,7 @@ jobs:
               .venv/bin/python3 integration/bench_native_restored.py "$@"
               .venv/bin/python3 integration/test_live_generation.py "$@"
               .venv/bin/python3 integration/test_control_stream.py "$@"
+              .venv/bin/python3 integration/test_control_stream.py --core "$@"
               .venv/bin/python3 integration/bench_gzip.py "$@"
               .venv/bin/python integration/profile_restored.py "$@"
               .venv/bin/python integration/bench_guest_stream.py "$1" --restored "$2" --oracle "$3"

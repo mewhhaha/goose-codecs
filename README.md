@@ -187,3 +187,7 @@ arguments. Adding `--release` requires the still-blocked full DD launch.
 [C44](SPEC.md#c44--https-b12-public-gzip-costs) reproduces the HTTPS
 gzip fixture with `python3 tests/profile_gzip.py`. The paired restored
 route measurement is `integration/bench_gzip.py` with C41 arguments.
+
+[C45](SPEC.md#c45--two-scriptw-lanes-on-a-shared-executor) repeats C43
+with a single Scriptw executor and two encoder workers. Add `--core`
+before the paths.

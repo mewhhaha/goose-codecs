@@ -53,10 +53,10 @@ def counters(pid):
     return events
 
 
-def shared_counter(owner):
+def shared_counter(owner, workers_expected=4):
     from worker_usage import usage
     workers = usage(owner)
-    assert len(workers) == 4, workers
+    assert len(workers) == workers_expected, workers
     event, = counters(owner)
     for pid in workers:
         assert counters(pid) == [event], (owner, pid, event)
@@ -73,19 +73,19 @@ def stream(port, mode, version=b"one"):
     return elapsed
 
 
-def cross(host, old, new, pending, mode):
+def cross(host, old, new, pending, mode, *, workers=4):
     import live_dd
     import test_event as ev
     generations = set(live_dd.usage(host.proc.pid))
     previous, = generations - {pending}
     assert pending in generations and not counters(host.proc.pid)
     assert not counters(pending), "unarmed generation owns a completion fd"
-    old_event = shared_counter(previous)
+    old_event = shared_counter(previous,workers)
     with ev.request(host.port,"hold",mode) as client, ev.response(client) as response:
         first = prefix(response, mode, old+b"-first")
         host.activate(pending)
         # Activation arms the new pool before draining the old one.
-        assert shared_counter(pending) != old_event
+        assert shared_counter(pending,workers) != old_event
         stream(host.port, mode, new)
         finish(response, mode, first, old)
         print("crossed",mode,old,new,flush=True)

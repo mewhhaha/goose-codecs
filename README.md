@@ -14,6 +14,41 @@ and open release checks.
 
 ## Benchmarks
 
+### C64 · Fewer idle gzip writers
+
+DD cycles through eight route IDs per encoder process. Previously a
+single stream could leave all eight writers allocated. **One active
+stream now needs one writer**, even as its route changes. A writer's
+size is unchanged. The [smaller history trial](SPEC.md#c63--rejected-history-and-filter-experiments)
+cost CPU and was rejected.
+
+![DD two-client gzip CPU milliseconds per request, C64 / C60 / stock DD. -O0 paired 11.454 / 11.458 / 9.517. -O0 serial 11.090 / 10.925 / 9.089. -O2 paired 8.945 / 9.014 / 9.949. -O2 serial 8.817 / 8.835 / 9.970.](docs/benchmarks/dd-gzip-cpu.svg)
+
+The table compares **C64 / C60 / native stock DD** on the same
+two-client, level-two, eight-flush 256 KiB workload. Each row covers
+720 responses per arm. Paired ran the two profiles on disjoint CPU
+pairs at the same time. Serial ran one profile at a time. Peak sums
+per-process lifetime RSS high-water marks and counts shared pages
+more than once.
+
+| Profile | Run | Total server CPU (ms) | Peak sum (KiB) | Requests/s |
+|---|---|---:|---:|---:|
+| `-O0` | paired | 8247.23 / 8249.58 / 6851.97 | 573884 / 583240 / 147888 | 125.52 / 120.01 / 146.87 |
+| `-O0` | serial | 7985.11 / 7865.90 / 6543.86 | 573844 / 583376 / 147564 | 132.97 / 131.32 / 158.20 |
+| `-O2` | paired | 6440.35 / 6489.99 / 7163.59 | 603264 / 614760 / 147864 | 153.15 / 150.57 / 143.91 |
+| `-O2` | serial | 6347.89 / 6361.04 / 7178.71 | 605312 / 612700 / 147684 | 153.76 / 154.33 / 145.99 |
+
+**Release beat stock on throughput and median latency in all six
+original-input trials.** It won p95 in three. Fast lost on throughput
+in all six. Against C60 the main benefit was memory, with 7.2–11.2 MiB
+lower summed high-water marks. CPU changed little. The two Goose
+versions emitted identical 262,284-byte gzip streams. Their fast and
+release ELF sizes stayed at 20,281,068 and 58,927,068 bytes respectively.
+
+See [latencies and neighboring inputs](SPEC.md#c64-measured-results),
+[reproduction](SPEC.md#c64-reproduction) and [raw results](C64.tsv).
+These runs use the staged server on a shared host.
+
 ### Streaming gzip against native stock DD
 
 **C60 release beat stock DD in two-client throughput and p95 in all
@@ -51,7 +86,7 @@ pin the implementation, both stock builds and all tools. These trials
 measure end-to-end HTTP service on a shared host. A [follow-up
 probe](SPEC.md#c61--shared-chain-probe-trial-rejected) improved the
 isolated fast encoder but lost two release runs to stock. Its [six
-trials](C61.tsv) remain separate. The library retains C60.
+trials](C61.tsv) remain separate. C64 retains C60’s DEFLATE algorithm.
 
 <details>
 <summary>C62 · Fast-build improvement and its compiler cost</summary>

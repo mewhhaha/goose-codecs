@@ -2439,3 +2439,61 @@ Shared pages count repeatedly and peaks may occur at different times.
 Compare within one run. This cannot measure unique physical memory or
 attribute an entire server's RSS to a single writer. The two client
 clock measurements use the same end-of-response criterion as C60.
+
+### C64 measured results
+
+Direct builds at 9d2b57f used the pinned C60 consumer and reference
+tools. The rate in the README is the harmonic mean of A, B and C,
+which have equal counts. Each row below shows **C64 / C60 / native
+stock DD**, two clients, 240 checked responses per server. See the
+[raw rows](C64.tsv) for identity and one-client controls, CPU,
+memory, executable size and body digests.
+
+| Profile | Trial | p50 ms | p95 ms | Requests/s |
+|---|---|---:|---:|---:|
+| `-O0` | paired-A | 12.453 / 13.023 / 11.429 | 19.421 / 18.394 / 15.848 | 131.161 / 132.384 / 158.359 |
+| `-O0` | paired-B | 14.985 / 14.992 / 12.435 | 19.465 / 21.02 / 17.325 | 125.048 / 112.656 / 143.025 |
+| `-O0` | paired-C | 15.471 / 15.841 / 12.911 | 18.184 / 20.926 / 19.139 | 120.789 / 116.718 / 140.459 |
+| `-O0` | paired-short | 15.667 / 15.152 / 12.212 | 20.424 / 19.636 / 15.081 | 120.891 / 121.405 / 154.341 |
+| `-O0` | paired-other | 15.19 / 14.923 / 12.106 | 21.566 / 20.485 / 15.008 | 119.778 / 120.924 / 146.885 |
+| `-O0` | serial-A | 12.673 / 13.075 / 11.426 | 16.95 / 18.743 / 14.283 | 142.859 / 128.368 / 165.309 |
+| `-O0` | serial-B | 13.562 / 13.347 / 11.298 | 17.016 / 17.434 / 14.623 | 141.802 / 140.244 / 163.211 |
+| `-O0` | serial-C | 14.875 / 14.894 / 12.255 | 19.872 / 18.617 / 19.422 | 117.525 / 126.191 / 147.337 |
+| `-O0` | serial-short | 14.508 / 14.087 / 11.836 | 21.292 / 19.301 / 16.955 | 122.917 / 126.112 / 149.935 |
+| `-O0` | serial-other | 15.167 / 14.826 / 11.731 | 18.691 / 18.972 / 14.98 | 127.678 / 120.384 / 154.478 |
+| `-O2` | paired-A | 11.697 / 11.579 / 12.465 | 16.185 / 18.468 / 15.945 | 155.62 / 139.424 / 147.441 |
+| `-O2` | paired-B | 11.816 / 11.857 / 12.647 | 20.966 / 17.264 / 19.059 | 144.197 / 149.207 / 135.877 |
+| `-O2` | paired-C | 11.673 / 11.435 / 12.311 | 14.664 / 14.573 / 16.963 | 160.573 / 165.302 / 149.142 |
+| `-O2` | paired-short | 12.054 / 11.933 / 12.67 | 16.796 / 16.346 / 15.897 | 151.813 / 133.79 / 125.207 |
+| `-O2` | paired-other | 12.227 / 11.713 / 12.334 | 20.375 / 18.471 / 17.051 | 132.603 / 147.214 / 133.471 |
+| `-O2` | serial-A | 12.083 / 11.761 / 12.92 | 17.125 / 16.232 / 18.535 | 145.476 / 151.929 / 138.414 |
+| `-O2` | serial-B | 11.436 / 11.114 / 12.399 | 13.504 / 15.756 / 15.08 | 167.037 / 158.446 / 151.959 |
+| `-O2` | serial-C | 11.837 / 11.998 / 12.656 | 16.593 / 17.273 / 15.291 | 150.359 / 152.771 / 148.29 |
+| `-O2` | serial-short | 10.984 / 11.247 / 12.117 | 13.845 / 13.477 / 14.674 | 173.778 / 170.851 / 157.228 |
+| `-O2` | serial-other | 11.07 / 11.291 / 12.138 | 13.339 / 13.301 / 13.863 | 173.232 / 171.078 / 158.458 |
+
+### C64 decision
+
+Keep the dense mapping for its memory reduction. Both profiles' CPU
+totals stayed within 1.6% of C60 over each A–C group. The serial fast
+group cost more CPU. Release was 10–12% below stock CPU per response.
+Its p95 beat stock in three of six original trials and two of four
+neighboring trials. On neighbors it won throughput in three of four.
+Fast still trails stock on rate for every two-client gzip case. C60's
+earlier three p95 wins remain a separate measurement. Shared scheduling
+and differing run orders preclude a general latency guarantee.
+
+The complete DD ELF stayed at 20,281,068 bytes fast or 58,927,068
+release for both Goose arms. Stock was 30,314,408 bytes. The paired
+Wasm grew from 8,568,278 to 8,568,851 fast and from 22,908,810 to
+22,909,376 release. Identity bodies were 262,144 bytes, or 262,136
+for short. Gzip bodies were 262,284 and 262,276 respectively. Both
+Goose branches matched exactly for every measured response. Full
+content equality and all eight flush boundaries remain release gates.
+
+Local clean archives of 9d2b57f passed 51 tests per profile in the
+default workflow with installed pinned prerequisites. Separate local
+owner probes and the measured private server runs passed. Private
+sibling jobs marked skipped by the default workflow remain separate.
+GitHub Actions reported billing prevented job startup. No hosted pass,
+general production qualification or approval of consumer changes follows.

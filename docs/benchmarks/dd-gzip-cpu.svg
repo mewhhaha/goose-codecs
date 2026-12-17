@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="592" viewBox="0 0 960 592" role="img" aria-labelledby="title description">
+<title id="title">DD · CPU per streaming gzip response</title>
+<desc id="description">DD two-client gzip CPU milliseconds per request, C64 / C60 / stock DD. -O0 paired 11.454 / 11.458 / 9.517. -O0 serial 11.090 / 10.925 / 9.089. -O2 paired 8.945 / 9.014 / 9.949. -O2 serial 8.817 / 8.835 / 9.970.</desc>
+<rect width="960" height="592" rx="16" fill="#0b1830"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f4f8ff">
+<text x="27" y="38" text-anchor="start" font-weight="700" font-size="25" fill="#f4f8ff">DD · CPU per streaming gzip response</text>
+<text x="28" y="66" text-anchor="start" font-weight="400" font-size="17" fill="#d1e0f6">Two clients   /   Two logical CPUs   /   Eight flushes   /   720 responses   /   Lower is better</text>
+<text x="931" y="39" text-anchor="end" font-weight="700" font-size="17" fill="#a3ff6c">CPU ms / response</text>
+<path d="M295.0 86 V552" stroke="#8da5c4" stroke-width="1"/>
+<text x="295.0" y="576" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">0</text>
+<path d="M427.75 86 V552" stroke="#334964" stroke-width="1"/>
+<text x="427.75" y="576" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">4</text>
+<path d="M560.5 86 V552" stroke="#334964" stroke-width="1"/>
+<text x="560.5" y="576" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">8</text>
+<path d="M693.25 86 V552" stroke="#334964" stroke-width="1"/>
+<text x="693.25" y="576" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">12</text>
+<path d="M826.0 86 V552" stroke="#334964" stroke-width="1"/>
+<text x="826.0" y="576" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">16</text>
+<text x="27" y="144" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O0 paired</text>
+<text x="278" y="113" text-anchor="end" font-weight="700" font-size="17" fill="#f47bd7">C64</text>
+<rect x="295" y="93" width="380.13" height="24" rx="4" fill="#f47bd7"/>
+<text x="932" y="112" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">11.454</text>
+<text x="278" y="145" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C60</text>
+<rect x="295" y="125" width="380.262" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="144" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">11.458</text>
+<text x="278" y="177" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="157" width="315.845" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="176" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">9.517</text>
+<path d="M27 196 H934" stroke="#30455f"/>
+<text x="27" y="259" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O0 serial</text>
+<text x="278" y="228" text-anchor="end" font-weight="700" font-size="17" fill="#f47bd7">C64</text>
+<rect x="295" y="208" width="368.049" height="24" rx="4" fill="#f47bd7"/>
+<text x="932" y="227" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">11.090</text>
+<text x="278" y="260" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C60</text>
+<rect x="295" y="240" width="362.573" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="259" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">10.925</text>
+<text x="278" y="292" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="272" width="301.641" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="291" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">9.089</text>
+<path d="M27 311 H934" stroke="#30455f"/>
+<text x="27" y="374" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O2 paired</text>
+<text x="278" y="343" text-anchor="end" font-weight="700" font-size="17" fill="#f47bd7">C64</text>
+<rect x="295" y="323" width="296.862" height="24" rx="4" fill="#f47bd7"/>
+<text x="932" y="342" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">8.945</text>
+<text x="278" y="375" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C60</text>
+<rect x="295" y="355" width="299.152" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="374" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">9.014</text>
+<text x="278" y="407" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="387" width="330.182" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="406" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">9.949</text>
+<path d="M27 426 H934" stroke="#30455f"/>
+<text x="27" y="489" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">-O2 serial</text>
+<text x="278" y="458" text-anchor="end" font-weight="700" font-size="17" fill="#f47bd7">C64</text>
+<rect x="295" y="438" width="292.614" height="24" rx="4" fill="#f47bd7"/>
+<text x="932" y="457" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">8.817</text>
+<text x="278" y="490" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">C60</text>
+<rect x="295" y="470" width="293.212" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="489" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">8.835</text>
+<text x="278" y="522" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Stock DD</text>
+<rect x="295" y="502" width="330.879" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="521" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">9.970</text>
+</g>
+</svg>

@@ -69,9 +69,10 @@ jobs:
           if .venv/bin/python3 integration/bench_gzip.py . . . --series >series.log 2>&1; then exit 1; fi
           grep -F -- "--series requires --compare and --native-stock" series.log
           case "$GOOSE_REQUIRE_NATIVE_DD" in
-            0) echo '::notice::C47, C52 and C53 matched native stock comparison NOT RUN.' ;;
+            0) echo '::notice::C47 and C52 through C54 matched native stock comparison NOT RUN.' ;;
             1) test "$GOOSE_REQUIRE_RESTORED" = 1
                test -f "${GOOSE_NATIVE_DD:?pinned native stock DD required}"
+               git cat-file -e 34e13266129ea08cb85f74ec1de9fe791c34f098:src/codecs
                git cat-file -e df9b3967f2e7cbc2e441c75cf3fb056629191ee5:src/codecs ;;
             *) exit 1 ;;
           esac
@@ -87,7 +88,9 @@ jobs:
               .venv/bin/python3 integration/test_control_stream.py --core "$@"
               if [ "$GOOSE_REQUIRE_NATIVE_DD" = 1 ]; then
                 .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD" --compare --series
-                .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD" --compare --series --split
+                .venv/bin/python3 tests/profile_gzip.py --before-slide
+                .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD" --before-slide --series
+                .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD" --before-slide --series --split
               else
                 .venv/bin/python3 integration/bench_gzip.py "$@"
               fi

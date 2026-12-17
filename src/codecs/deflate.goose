@@ -140,6 +140,10 @@ struct Deflate {
     lit_freq: i64[286], dist_freq: i64[30],
     tokens: u32[16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
     dict: u8[..32768],          // the preset dictionary's last 32 KiB, for reset
+    // Both tables hold positions relative to a common origin, always
+    // a multiple of DF_WSIZE behind window[0]. Subtract chain_base on
+    // lookup. Expired positions and DF_NIL both decode below zero.
+    chain_base: i64,
     head: i32[32768],
     prev: i32[32768],
     window: u8[65536],
@@ -154,7 +158,7 @@ fn deflate_writer(level: i64) -> Deflate {
         strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
         match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
         total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
-        dict: [], head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
+        dict: [], chain_base: 0, head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
     };
     deflate_set_level(w, level);
     return w;
@@ -214,6 +218,7 @@ fn deflate_reset(w: Deflate&) {
     w.state = DW_OPEN;
     w.err = 0;
     w.bw = bit_writer();
+    w.chain_base = 0;
     w.strstart = 0;
     w.lookahead = 0;
     w.block_start = 0;
@@ -249,8 +254,8 @@ fn df_insert(w: Deflate&, p: i64) -> i64 {
     let h = df_hash(w, p);
     let old = w.head[h] as i64;
     w.prev[p & (DF_WSIZE - 1)] = old as! i32;
-    w.head[h] = p as! i32;
-    return old;
+    w.head[h] = (p + w.chain_base) as! i32;
+    return old - w.chain_base;
 }
 
 // The longest match at strstart along the chain from cur (zlib's
@@ -282,7 +287,7 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
                 if len >= nice { break; }
             }
         }
-        let next = w.prev[cur & (DF_WSIZE - 1)] as i64;
+        let next = (w.prev[cur & (DF_WSIZE - 1)] as i64) - w.chain_base;
         chain--;
         if next < limit || next < 0 || chain == 0 { break; }
         cur = next;
@@ -298,13 +303,20 @@ fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
         w.match_start -= DF_WSIZE;
         w.strstart -= DF_WSIZE;
         w.block_start -= DF_WSIZE;
-        for k in DF_HASH_SIZE {
-            let v = w.head[k] - DF_WSIZE;
-            w.head[k] = if v < 0 { DF_NIL } else { v as! i32 };
-        }
-        for k in DF_WSIZE {
-            let v = w.prev[k] - DF_WSIZE;
-            w.prev[k] = if v < 0 { DF_NIL } else { v as! i32 };
+        w.chain_base += DF_WSIZE;
+        // Slide 32 times before scanning the tables. All positions fit
+        // in i32 even at the end of the last 64 KiB window. The low bits
+        // for indexing prev are invariant across slides and rebases.
+        if w.chain_base == 32 * DF_WSIZE {
+            for k in DF_HASH_SIZE {
+                let v = w.head[k] - w.chain_base;
+                w.head[k] = if v < 0 { DF_NIL } else { v as! i32 };
+            }
+            for k in DF_WSIZE {
+                let v = w.prev[k] - w.chain_base;
+                w.prev[k] = if v < 0 { DF_NIL } else { v as! i32 };
+            }
+            w.chain_base = 0;
         }
     }
     let at = w.strstart + w.lookahead;
@@ -343,6 +355,7 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
     let stop = start + count;
     let dist = w.max_dist;
     let depth = w.chain;
+    let base = w.chain_base;
     var pos = start;
     var key = (w.window[pos] as u32) << 8 | w.window[pos + 1];
     var token = w.ntok;
@@ -354,18 +367,18 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
         // Greedy levels always probe at least four links. Compute the
         // inclusive oldest position once, including after window slides.
         let limit = max(0, pos - dist);
-        var cur = head as i64;
+        var cur = (head as i64) - base;
         if cur >= limit {
             var left = depth;
             while w.window[cur] != c {
                 left--;
-                cur = w.prev[cur & (DF_WSIZE - 1)] as i64;
+                cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
                 if cur < limit || left == 0 { break; }
             }
             if cur >= limit && left > 0 { break; }
         }
         w.prev[pos & (DF_WSIZE - 1)] = head;
-        w.head[hash] = pos as! i32;
+        w.head[hash] = (pos + base) as! i32;
         w.tokens[token] = c;
         w.lit_freq[c]++;
         pos++;

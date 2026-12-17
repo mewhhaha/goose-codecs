@@ -102,6 +102,7 @@ fn main() {
 """
 
 
+BEFORE_SLIDE = "34e13266129ea08cb85f74ec1de9fe791c34f098"
 BASE = "df9b3967f2e7cbc2e441c75cf3fb056629191ee5"
 
 
@@ -162,6 +163,8 @@ def profile(work, compare):
         print(name, f"median ms ({trials} trials after warmup) total match+tokens block fill crc",
               *(round(median(col)/1e6, 3) for col in zip(*timings)))
     if compare:
+        total = sum(a[0] < b[0] for a, b in zip(samples["current"], samples[BASE[:7]], strict=True))
+        print("lower total time", total, "of", trials)
         wins = sum(a[1] < b[1] for a, b in zip(samples["current"], samples[BASE[:7]], strict=True))
         print("lower match+token time", wins, "of", trials)
 
@@ -171,5 +174,9 @@ if __name__ == "__main__":
         raise SystemExit("assertions required")
     parser = argparse.ArgumentParser()
     parser.add_argument("--compare", action="store_true", help="require local git history at "+BASE)
+    parser.add_argument("--before-slide", action="store_true", help="compare with "+BEFORE_SLIDE)
+    args = parser.parse_args()
+    if args.before_slide:
+        BASE = BEFORE_SLIDE
     with tempfile.TemporaryDirectory() as tmp:
-        profile(Path(tmp), parser.parse_args().compare)
+        profile(Path(tmp), args.compare or args.before_slide)

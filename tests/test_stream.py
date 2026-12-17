@@ -118,6 +118,34 @@ class StreamTest(unittest.TestCase):
             frames = b"".join(struct.pack("<I", len(b)) + b for _, b in replies)
             self.assertEqual(hashlib.sha256(frames).hexdigest(), reference)
 
+    def test_history_rebase(self):
+        # Cross two origin resets. Alternate fresh data with references
+        # on both sides of the oldest legal position. Vary chunk edges
+        # independently of slides, sync points and lazy match decisions.
+        rng = random.Random(489)
+        history = bytearray(rng.randbytes(32768))
+        for i in range(70):
+            distance = 32505 + i%3
+            history.extend(history[-distance:][:12001])
+            history.extend(rng.randbytes(16383))
+            history.extend(b"abcde"*877)
+        ops = []
+        at = 0
+        while at < len(history):
+            size = rng.choice((17, 4093, 16384, 32749, 65521))
+            ops.append((b"P", history[at:at+size]))
+            at += size
+            if rng.randrange(8) == 0:
+                ops.append((b"F", b""))
+        ops.append((b"E", b""))
+        digest = hashlib.sha256()
+        for level in (1, 2, 3, 4, 6, 9):
+            for _, data in self.verify(GZIP, level, ops):
+                digest.update(struct.pack("<I", len(data)))
+                digest.update(data)
+        # 34e1326, including all push, flush and finish boundaries.
+        self.assertEqual(digest.hexdigest(), "2ed3fd303416d88b87d8475f9b76a71c22c32b1dca0a8c58248c6121c6fd35f3")
+
     def test_standard_check_values(self):
         data = b"123456789"
         for kind in MODES.values():

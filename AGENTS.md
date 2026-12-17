@@ -22,6 +22,9 @@ design. Include fixtures, reference implementations and a measurable exit test.
   encoder work from queue, scheduler and guest costs under the same traffic.
   Recheck proposals in the uninstrumented C52 cohorts before shipping. Preserve
   wire and memory bounds before considering changes to match selection.
+  Keep the C54 twice-rebased history fixture across greedy and lazy levels.
+  Measure short and compressible streams too. Distinguish slower probing
+  from faster whole writes and repeat both DD profiles before release.
   Keep the paired B12 native stock benchmark on identical backups. Separate process CPU from request latency and report throughput alongside wire checks.
   Test bounded delivery and cancellation across the pinned Scriptw worker boundary.
   Exercise actual suspended guests, incremental wire visibility and lane-owned encoder state through the DD public poll loop.

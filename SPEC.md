@@ -1776,3 +1776,99 @@ regression remains visible. Packing the first byte into each match
 link won only 30 of 65 standalone -O2 match pairs on each of two
 builds. Drop that representation. Test amortizing hash-chain
 maintenance across window slides before changing search policy.
+
+## C54 — amortized DEFLATE history maintenance
+
+C53 puts the largest CPU cost in matching, including token generation.
+Every slide also scanned both 32768-entry match tables. Keep each
+link relative to a shared origin. Move that origin by 32768 bytes on
+each slide and rebase both tables once every 32 slides. This amortizes
+the second cost without skipping candidate positions or budgeting
+fewer probes. The packed-byte experiment in C53 did not justify the
+extra representation complexity.
+
+* Store one extra i64 per writer. The origin is a multiple of 32768,
+  so the previous-link ring index stays unchanged. Convert to a local
+  window position before testing a head or successor. Negative values
+  are expired, including the original sentinel. No expired value can
+  reach a window load. Reset the base before rebuilding a dictionary.
+  At most 31 pending slides plus 65535 fit comfortably in signed i32
+  positions. Rebase before inserting any position after slide 32.
+* Run `tests/test_stream.py` in each direct profile. The history test
+  crosses two rebases with seeded literal and repeated data at distances
+  32505–32507. Keep all six greedy and lazy cases, levels 1–4, 6 and 9.
+  Compare every flush and trailer with stock zlib and require 34e1326's
+  digest over all length-prefixed outputs, including zero-byte replies.
+  Retain C51 collision probes and C50 cancellation and memory limits.
+* Run C51–C53 with `--before-slide` in place of `--compare`, including
+  two freshly built uninstrumented series and a separate split run.
+  This selects 34e13266129ea08cb85f74ec1de9fe791c34f098. The original
+  `--compare` continues to select df9b396. Required private CI runs the
+  historical control, standalone comparison, one uninstrumented and
+  one traced series against 34e1326 per profile.
+
+Both profiles passed the stream suite. All three high-water samples
+were identical per process during 384 cancellations per profile.
+Standalone medians in ms over 65 pairs, prior to current, follow.
+
+| Profile | Total | Lower total in pairs | Match + tokens | Fill |
+| --- | ---: | ---: | ---: | ---: |
+| -O0 | 5.234 → 4.781 | 54/65 | 3.969 → 3.875 | .348 → .011 |
+| -O2 | 4.873 → 4.656 | 51/65 | 3.797 → 3.926 | .337 → .011 |
+
+The additional index arithmetic can slow individual probes. In the
+-O2 standalone pairs matching alone improved only 17/65 times.
+The total includes the large reduction in window maintenance. Test
+shorter and compressible responses separately before generalizing.
+
+### Restored DD measurements
+
+Each cell with three values lists current, prior and stock in that
+order. CPU is the median of the five cohort medians in ms/request.
+The last column counts cohorts with lower current CPU than prior.
+Runs A and B used two logical CPUs per profile with concurrent
+local work. C repeated -O2 with four logical CPUs, with other
+benchmarks stopped during traffic. Both builds in each run replayed
+782 requests, 780 streams and 6240 emissions without cancellations.
+Identity and gzip bytes were checked on every request.
+
+| Profile | Run | Clients | CPU ms | Wall p95 ms | Requests/s | Lower CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| -O0 | A | 1 | 13.11 / 12.732 / 9.029 | 31.441 / 34.804 / 28.783 | 62.393 / 54.425 / 84.232 | 2/5 |
+| -O0 | A | 2 | 11.22 / 13.442 / 8.684 | 42.722 / 48.964 / 41.14 | 77.656 / 67.846 / 100.603 | 5/5 |
+| -O0 | B | 1 | 10.396 / 11.94 / 8.582 | 15.638 / 17.904 / 11.834 | 78.976 / 74.357 / 85.565 | 5/5 |
+| -O0 | B | 2 | 10.592 / 12.598 / 8.617 | 31.977 / 32.044 / 15.848 | 92.828 / 83.996 / 160.28 | 5/5 |
+| -O2 | A | 1 | 9.032 / 10.248 / 8.002 | 17.037 / 20.386 / 25.938 | 87.493 / 73.603 / 88.552 | 5/5 |
+| -O2 | A | 2 | 9.748 / 10.915 / 7.867 | 26.713 / 28.804 / 32.404 | 106.712 / 113.554 / 125.483 | 5/5 |
+| -O2 | B | 1 | 10.177 / 12.949 / 9.342 | 20.254 / 29.856 / 18.772 | 73.263 / 61.066 / 79.343 | 5/5 |
+| -O2 | B | 2 | 11.751 / 12.947 / 9.84 | 45.096 / 35.712 / 27.751 | 88.344 / 92.48 / 109.023 | 5/5 |
+| -O2 | C | 1 | 9.012 / 10.655 / 8.045 | 12.568 / 13.809 / 10.862 | 99.589 / 84.1 / 112.591 | 5/5 |
+| -O2 | C | 2 | 9.124 / 10.807 / 8.168 | 15.291 / 16.197 / 13.636 | 163.924 / 151.742 / 190.522 | 5/5 |
+
+Cold seconds for current and prior direct builds, in run order,
+follow. Current was built first. Shared machine load and cache
+effects limit timing precision.
+
+* -O0 — 16.683 / 11.763, 14.874 / 13.588.
+* -O2 — 30.944 / 29.525, 26.286 / 27.451, 28.076 / 23.702.
+
+C53 probes on a separate run gave these component medians in
+ms/request. Each pair shows prior → current.
+
+| Profile | Clients | Write | Match + tokens | Fill | Other owner | Supervisor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| -O0 | 1 | 10.4081 → 8.4246 | 7.001 → 6.7124 | 1.803 → 0.0166 | 0.6271 → 0.6222 | 1.1108 → 1.0965 |
+| -O0 | 2 | 12.6444 → 10.3548 | 8.4233 → 8.1847 | 2.1603 → 0.0195 | 0.6342 → 0.6357 | 0.9515 → 0.9062 |
+| -O2 | 1 | 7.787 → 6.2638 | 4.8071 → 4.9898 | 1.7196 → 0.0145 | 0.6409 → 0.5817 | 0.9724 → 0.9558 |
+| -O2 | 2 | 7.9239 → 6.3873 | 4.8538 → 5.0856 | 1.7575 → 0.0155 | 0.5635 → 0.5718 | 0.8995 → 0.9233 |
+
+Reproduce runs A and B with `taskset -c 0,1` for -O0 and
+`taskset -c 2,3` for -O2. For C use `taskset -c 0-3` alone.
+The scheduler and available CPUs affect throughput. All optimized
+cohorts used less CPU. Under two-CPU contention the two-client
+throughput was lower in both runs, and p95 rose in B. With four CPUs
+in C, two-client throughput rose 8% and p95 fell. This leaves the
+constrained concurrency tradeoff open. Stock DD still used less
+gzip CPU. At -O0 the single-client median regressed in A. Keep the
+earlier C52 edit-profile regression visible. No claim of general
+speedup or release parity follows from this workload.

@@ -205,6 +205,10 @@ if __name__ == "__main__":
     split = "--split" in args
     if split:
         args.remove("--split")
+    if "--before-slide" in args:
+        args.remove("--before-slide")
+        profile_gzip.BASE = profile_gzip.BEFORE_SLIDE
+        args.append("--compare")
     compare = "--compare" in args
     if compare:
         args.remove("--compare")
@@ -214,6 +218,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare] [--series] [--split]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide] [--series] [--split]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
          compare=compare, series=series, split=split)

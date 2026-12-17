@@ -229,6 +229,11 @@ After the uninstrumented C52 series, repeat that command with `--split`.
 This traces the encoding workers in a fresh disposable build. Run
 `python3 integration/test_cpu_split.py` to test the trace parser alone.
 
+[C54](SPEC.md#c54--amortized-deflate-history-maintenance) compares
+against the encoder before the sliding-window change. Replace
+`--compare` with `--before-slide` in C52 and C53 and run
+`python3 tests/profile_gzip.py --before-slide` with full history.
+
 ### Clean local workflow replay
 
 On Linux x86-64 with the workflow prerequisites and PyYAML available,

@@ -55,12 +55,21 @@ jobs:
         run: echo '::notice::C15 NOT RUN here. Requires a separate private goose-https checkout. See SPEC.md.'
       - name: Check restored stream prerequisites
         env:
+          GOOSE_REQUIRE_NATIVE_DD: ${{ vars.GOOSE_REQUIRE_NATIVE_DD || '0' }}
           GOOSE_REQUIRE_RESTORED: ${{ vars.GOOSE_REQUIRE_RESTORED || '0' }}
         run: |
           for test in test_restored test_native_restored bench_native_restored profile_restored test_live_generation test_control_stream bench_gzip; do
             if .venv/bin/python integration/$test.py >restored.log 2>&1; then exit 1; fi
             grep -F "REQUIRED usage" restored.log
           done
+          if .venv/bin/python3 integration/bench_gzip.py . . . --native-stock SPEC.md >native.log 2>&1; then exit 1; fi
+          grep -F "unexpected B12 native stock DD digest" native.log
+          case "$GOOSE_REQUIRE_NATIVE_DD" in
+            0) echo '::notice::C47 matched native stock comparison NOT RUN.' ;;
+            1) test "$GOOSE_REQUIRE_RESTORED" = 1
+               test -f "${GOOSE_NATIVE_DD:?pinned native stock DD required}" ;;
+            *) exit 1 ;;
+          esac
           case "$GOOSE_REQUIRE_RESTORED" in
             0) echo '::notice::C32, C33 and C37–C43, C45 and C44 public route NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
             1)
@@ -71,7 +80,11 @@ jobs:
               .venv/bin/python3 integration/test_live_generation.py "$@"
               .venv/bin/python3 integration/test_control_stream.py "$@"
               .venv/bin/python3 integration/test_control_stream.py --core "$@"
-              .venv/bin/python3 integration/bench_gzip.py "$@"
+              if [ "$GOOSE_REQUIRE_NATIVE_DD" = 1 ]; then
+                .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD"
+              else
+                .venv/bin/python3 integration/bench_gzip.py "$@"
+              fi
               .venv/bin/python integration/profile_restored.py "$@"
               .venv/bin/python integration/bench_guest_stream.py "$1" --restored "$2" --oracle "$3"
               ;;

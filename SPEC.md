@@ -1318,7 +1318,7 @@ persistent worker process CPU clocks together per round, divided by
 requests. Check unchanged workers, status, coding and bytes. Include
 read time in client latency and exclude Python from server CPU.
 Stock supplies the deployment backup. This measures the staged native
-side only. HTTPS B12 owns the paired stock native DD comparison.
+side only. C47 adds the native stock DD comparison from HTTPS B12.
 
 At cdcdd56 on this x86-64 workspace, direct -O2 took 7.09 ms including
 6.11 match, 0.38 block, 0.30 fill and 0.21 CRC (CPU 3). Public -O2
@@ -1397,3 +1397,74 @@ to one owner. Check buffered responses and JS stream jobs as well as
 Scriptw lanes, including jobs larger than the 64 KiB queue envelope.
 Preserve the current admission and fallback behavior. An address sent
 across processes cannot represent a live encoder.
+
+## C47 — matched public gzip and identity against native stock DD
+
+C44 remains runnable with its three inputs. Add a fourth executable
+with `--native-stock` for the paired B12 workload. Use Linux x86-64,
+four available CPUs and the C41 prerequisites. Run both direct profiles.
+
+```sh
+GOOSEW_DAEMON=0 GOOSE_OPT=-O2 taskset -c 0-3 python3 integration/bench_gzip.py \
+  ../goose-linux ../goose-sqlite /path/to/stock/dd_server \
+  --native-stock /path/to/native/out/dd_server
+```
+
+The stock executable is an independent reference only. Build the
+unmodified DD archive ca6dff2f2a5a09cafd2ce8e27f53ab5fccdcbeae
+(SHA-256 abc1b96ae7ce0fb84e089784c224b0df8a245bd7c0c85ed899104c989a560f67)
+on Debian 13 following HTTPS 002cceb D15. Use GCC 14.2.0, libcurl
+8.14.1, OpenSSL 3.5.7, Brotli 1.1.0, Zstandard 1.5.7 and zlib 1.3.1.
+The digest requires **static SQLite**. Extract libsqlite3-dev
+3.46.1-7+deb13u2 amd64 (deb SHA-256
+56e1945d52292b506c1f0bcb77543fea289ccee857c478dcddded40226e1594d)
+into a temporary directory without the shared runtime. Export CPATH
+to its usr/include, LIBRARY_PATH to its usr/lib/x86_64-linux-gnu and
+PKG_CONFIG_PATH to the pkgconfig subdirectory there. Use the pinned
+goosew v2026.6-2 absolute path in GOOSEW. Unset WTIME_AOT, start with
+an empty DD toolchain directory and let build.sh check its own archives.
+
+```sh
+GOOSEW_DAEMON=0 DD_BUILD_NATIVE_GUEST=1 CC=gcc DD_FAST=0 ./build.sh server
+echo '66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619  out/dd_server' | sha256sum -c -
+```
+
+The harness rejects a different digest before timing. The original
+38ab9ebc control oracle still creates the backup. Use identical copies
+for both servers. Require native Scriptw, no response memoization,
+idle retention zero and 3500 ms deadlines. Alternate the first arm on
+each turn. Exclude two warmup rounds and collect twenty rounds per
+coding and client count. Require identity and gzip wire equality to
+the corresponding C44 oracle on every request. Decode gzip separately
+after timing the read. Include all stock threads and the restored owner
+and its four verified children in process CPU. Measure aggregate request
+rate over the sum of batch times from submission to last body receipt.
+Report latency from each request start to body receipt.
+
+Set GOOSE_REQUIRE_NATIVE_DD=1 alongside GOOSE_REQUIRE_RESTORED=1 and
+provide GOOSE_NATIVE_DD on the paired runner. Missing inputs must fail.
+Hosted CI checks rejection of a wrong oracle and reports when the full
+comparison did not run. Keep the C34 HTTPS producer pin independent.
+
+Both profiles passed the paired run with the expected 262,144 identity
+bytes and 262,284 gzip bytes per request. Each candidate handled 134
+requests, emitted 1,056 data parts and reported no cancellations.
+One local -O2 run on CPUs 0–3 measured the following. CPU and latency
+are milliseconds per request. These shared-host samples are evidence,
+not timing assertions.
+
+| Clients | Coding | Server | Median CPU | Median latency | p95 latency | Requests/s |
+|---:|---|---|---:|---:|---:|---:|
+| 1 | identity | stock | 1.801 | 1.969 | 2.905 | 501.8 |
+| 1 | identity | restored | 1.355 | 1.625 | 4.328 | 473.6 |
+| 1 | gzip | stock | 8.368 | 8.940 | 10.437 | 109.3 |
+| 1 | gzip | restored | 11.062 | 11.713 | 16.939 | 79.1 |
+| 2 | identity | stock | 1.598 | 2.633 | 3.365 | 693.2 |
+| 2 | identity | restored | 1.564 | 2.981 | 3.605 | 671.8 |
+| 2 | gzip | stock | 9.580 | 11.581 | 20.395 | 152.1 |
+| 2 | gzip | restored | 12.268 | 13.631 | 20.535 | 134.4 |
+
+The remaining gzip CPU gap was about 2.7 ms at both concurrency levels.
+The comparison includes the producer and packet path, excluding TLS.
+Measure producer CPU and queue copies separately on this identical
+workload before attributing the difference to either layer.

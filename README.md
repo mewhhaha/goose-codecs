@@ -196,3 +196,10 @@ before the paths.
 runs the registered DD native link gate after the stream suite with
 `--release`. It fails on 14 remaining imports, including the three
 encoder functions. The scoped route suite alone cannot authorize release.
+
+[C47](SPEC.md#c47--matched-public-gzip-and-identity-against-native-stock-dd)
+pairs the restored producer with the digest-checked native DD server.
+Add `--native-stock /path/to/native/out/dd_server` to the C44 public
+benchmark. Both processes start with the same backup and serve the same
+eight-part workload. See C47 for the static SQLite oracle build and
+the measured CPU, latency and throughput gap.

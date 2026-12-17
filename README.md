@@ -140,3 +140,8 @@ cancellation and reuse. This is an isolated opt-in adapter.
 The [required socket gate](SPEC.md#c26-required-linux-pairing-and-socket-delivery)
 uses `python3 integration/test_transport.py --required ../goose-linux`.
 It fails if the pinned Linux checkout or required tools are unavailable.
+
+With the pinned private goose-linux checkout,
+`python3 integration/test_guest_stream.py --required ../goose-linux`
+exercises the DD poll loop, real suspended JS guest, lane-owned encoders,
+slow sockets, resets and concurrent timeouts. See C29 in SPEC.md.

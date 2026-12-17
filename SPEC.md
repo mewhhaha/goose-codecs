@@ -461,7 +461,7 @@ Audit both builds and artifacts using tests/audit.py.
 ### C24. Two process workers and cancellation
 
 With a separate private goose-linux clone containing
-`7543abcd297d0093eff5662efeab771ab8558db4`, run from this repo:
+`1b998458e083cc5abfe3baeea3fb8b2853c89b34`, run from this repo:
 
 ```sh
 for opt in -O0 -O2; do
@@ -682,3 +682,48 @@ These are observations on shared CPUs. C27's different HTTP framing,
 worker dispatch and stock Brotli window still matter. This establishes
 a payload reduction on a repeated workload, without claiming a latency
 win or production parity.
+
+### C29. Incremental application output through the DD event loop
+
+Required paired command with the C24 Linux pin and C26 prerequisites
+
+```sh
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$opt python3 integration/test_guest_stream.py --required ../goose-linux || exit 1
+done
+```
+
+Hosted jobs test missing prerequisites and report the unrun pairing.
+GOOSE_REQUIRE_LINUX=1 requires both C26 and C29 on a runner with the
+checkout path in GOOSE_LINUX. Never forward credentials to a guest.
+
+Run Linux L24's actual DD public connection pool, poll loop, scheduler,
+Scriptw compiler and suspended interpreter in an audited direct host.
+Retain DD negotiation, reserve accounting, encode_work and asynchronous
+completion, including the connection generation check. Start two
+encoder processes before opening the listener. Give each Scriptw lane
+a FIFO for owned data and cancellation. One worker keeps the typed
+codec state until finish, error or cancellation. Return credit to the
+producer only after the current wire chunk drains. Keep the queue
+packet cap at 64 KiB with at most 49,152 bytes of input per operation.
+Retain DD's fixed reservation limit. Require zero pending and reserved
+encodings at shutdown and join all four processes.
+
+Require identity, gzip, HTTP deflate, Brotli and Zstandard. Use DD's
+actual /stream guest. Decode the first chunk with an independent
+decoder before reading the next. Require at least 70 ms separation
+across the 150 ms application timer, then exact UTF-8 and valid stream
+termination. Exercise a guest that errors after sending data, refusal
+when nothing is acceptable, weighted negotiation, reset and clean reuse.
+Hold a 2 KiB receive window closed during a second guest fetch and then
+pace reads of eight 32 KiB high-entropy application chunks. Require
+the exact decoded prefix per flush. Expire two concurrent parked writers
+at once, check incomplete framing and reuse. In the local optimized run
+the five timer gaps were 142–148 ms and the largest observed pending
+socket remainder was 12,321 bytes. This measures the user-space remainder,
+excluding socket buffers, interpreter memory and codec workspaces.
+
+This staged consumer covers streamed Scriptw responses. Buffered bodies
+still have separate C9 and C23 gates. No shared-address-space thread,
+native guest switch, production deployment, full DD link or automatic
+integration of the private host into the single-repository CI is claimed.

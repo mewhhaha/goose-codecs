@@ -8,7 +8,7 @@ import tarfile
 
 from consumer import DD, ROOT, OUT, dd
 
-LINUX = "7543abcd297d0093eff5662efeab771ab8558db4"
+LINUX = "1b998458e083cc5abfe3baeea3fb8b2853c89b34"
 
 
 def module(path):
@@ -48,7 +48,7 @@ def guest(src):
             section(11, vec([bytes.fromhex("00 4100 0b")+size(len(header))+header])))
 
 
-def host_tree(work, checkout, src):
+def archive_linux(work, checkout):
     linux = work / "linux"
     archive = subprocess.check_output(["git", "-C", checkout, "archive", LINUX])
     with tarfile.open(fileobj=io.BytesIO(archive)) as a:
@@ -57,6 +57,11 @@ def host_tree(work, checkout, src):
     (linux / "build").mkdir()
     for path in OUT.glob("*.tar.gz"):
         (linux / "build" / path.name).symlink_to(path)
+    return linux
+
+
+def host_tree(work, checkout, src):
+    linux = archive_linux(work, checkout)
     (src / "linux").symlink_to(linux / "src/linux")
     return linux
 

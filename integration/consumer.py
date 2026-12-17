@@ -38,6 +38,14 @@ def dd(stage, *, zstd=True):
     with tarfile.open(path) as a:
         a.extractall(stage, filter="data")
     src = stage / f"dd-{DD}/src"
+    install_codecs(src, zstd=zstd)
+    entry = src / ("dd_entry.goose" if zstd else "dd_disabled.goose")
+    entry.write_text((ROOT / "integration/dd_response.goose").read_text() +
+                     (ROOT / "integration/dd_entry.goose").read_text())
+    return entry
+
+
+def install_codecs(src, *, zstd=True):
     (src / "codecs").symlink_to(ROOT / "src/codecs")
     policy = src / "http_encoding.goose"
     old = policy.read_text()
@@ -60,10 +68,6 @@ def dd(stage, *, zstd=True):
             "    let n = codecs::write_chunk(state, body, data[..], finish);\n" +
             work[work.index("    if job.slot == ENCODE_BODY"):])
     encoder.write_text("import std;\nimport codecs.http;\nimport dd_http;\nimport http_encoding;\n" + job + work)
-    entry = src / ("dd_entry.goose" if zstd else "dd_disabled.goose")
-    entry.write_text((ROOT / "integration/dd_response.goose").read_text() +
-                     (ROOT / "integration/dd_entry.goose").read_text())
-    return entry
 
 
 PEN = "0769b2421d0edd7bcc9ddb605de59efc80295119"

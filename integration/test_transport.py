@@ -58,7 +58,7 @@ def prerequisites(checkout):
         raise SystemExit("REQUIRED private goose-linux revision unavailable: "+LINUX)
 
 
-if __name__ == "__main__":
+def paired(gates):
     parser = argparse.ArgumentParser()
     parser.add_argument("checkout", nargs="?", default=os.environ.get("GOOSE_LINUX"))
     parser.add_argument("--required", action="store_true")
@@ -67,11 +67,17 @@ if __name__ == "__main__":
     if not __debug__ or policy not in ("0", "1"):
         raise SystemExit("Enable assertions and use GOOSE_REQUIRE_LINUX=0 or 1")
     if not args.checkout and not args.required and policy == "0":
-        print("::notice::C24 and C26 NOT RUN. No private goose-linux checkout. See SPEC.md.")
-    else:
-        prerequisites(args.checkout)
+        print(f"::notice::{gates} NOT RUN. No private goose-linux checkout. See SPEC.md.")
+        return None
+    prerequisites(args.checkout)
+    return args.checkout
+
+
+if __name__ == "__main__":
+    checkout = paired("C24 and C26")
+    if checkout:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            check(work / "control", args.checkout)
-            audit, source, host, driver = stage(work / "socket", args.checkout)
+            check(work / "control", checkout)
+            audit, source, host, driver = stage(work / "socket", checkout)
             audit.audit(source, lambda elf: verify(elf, host, driver))

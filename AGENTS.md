@@ -12,6 +12,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Verify direct decoding alongside stock checks on DD and Pen output.
   Measure DD throughput and wire size before changing compression strategy.
   Test bounded delivery and cancellation across the pinned Scriptw worker boundary.
+  Exercise actual suspended guests, incremental wire visibility and lane-owned encoder state through the DD public poll loop.
   Keep socket delivery under a fixed credit bound and compare whole requests with the same stock DD guest.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without

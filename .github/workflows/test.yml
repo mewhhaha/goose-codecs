@@ -95,3 +95,23 @@ jobs:
           else
             echo '::notice::C34 producer NOT RUN. Requires private goose-linux.'
           fi
+      - name: Check native guest delivery and mixed workload prerequisites
+        env:
+          GOOSE_REQUIRE_LINUX: ${{ vars.GOOSE_REQUIRE_LINUX || '0' }}
+          GOOSE_REQUIRE_MIXED: ${{ vars.GOOSE_REQUIRE_MIXED || '0' }}
+        run: |
+          if .venv/bin/python integration/test_native_stream.py >native.log 2>&1; then exit 1; fi
+          grep -F 'REQUIRED usage' native.log
+          if .venv/bin/python integration/bench_mixed.py >mixed.log 2>&1; then exit 1; fi
+          grep -F 'required' mixed.log
+          case "$GOOSE_REQUIRE_LINUX:$GOOSE_REQUIRE_MIXED" in
+            0:0) echo '::notice::C36 NOT RUN. Requires private goose-linux and pinned stock DD.' ;;
+            1:0|0:1|1:1)
+              .venv/bin/python integration/test_native_stream.py "${GOOSE_LINUX:?private Linux checkout required}"
+              if [ "$GOOSE_REQUIRE_MIXED" = 1 ]; then
+                .venv/bin/python integration/bench_mixed.py "$GOOSE_LINUX" --oracle "${GOOSE_STOCK_DD:?pinned stock DD required}"
+              else
+                echo '::notice::C36 mixed comparison NOT RUN. Requires stock DD.'
+              fi ;;
+            *) exit 1 ;;
+          esac

@@ -156,3 +156,8 @@ and [the stock comparison](integration/bench_guest_stream.py) with
 
 [Export and replay DD responses over TLS](HTTPS_PRODUCER.md) to compare
 the staged stream producer with the pinned goose-https DD client.
+
+For native Scriptw streams and two-client fairness, see C35–C36 in
+[SPEC.md](SPEC.md). The [native test](integration/test_native_stream.py)
+uses a separate private Linux pin. The [mixed comparison](integration/bench_mixed.py)
+requires a stock DD oracle. Neither changes the HTTPS producer pin.

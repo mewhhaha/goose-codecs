@@ -1,0 +1,40 @@
+"""C36. Required L32 native host, isolated from the pinned C34 producer."""
+from pathlib import Path
+import sys
+import tempfile
+
+import stream_barrier
+from consumer import DD
+from guest_stream import select_server
+from test_guest_stream import verify
+from test_transport import prerequisites
+from worker_host import archive_linux
+
+NATIVE = "c07e97c7c49dd61e015147f09efb6995e49610bf"
+
+
+def build_native(work, checkout, *, instrument):
+    prerequisites(checkout)
+    linux = archive_linux(work, checkout, NATIVE)
+    sys.path.insert(0, str(linux / "integration"))
+    import test_event as ev
+    import native_audit
+    if ev.dd.REV != DD or ev.dd.ROOT != linux or native_audit.ROOT != linux:
+        raise ValueError("native selector pin mismatch")
+
+    def select(module, src):
+        entry = select_server(module, src, native=True)
+        instrument(entry)
+        return entry
+
+    build = work / "native"
+    build.mkdir()
+    elf = native_audit.compile_and_audit(build, event=True, event_stage=select)
+    return ev, elf, ev.javascript(build)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or not __debug__:
+        raise SystemExit("REQUIRED usage: python3 integration/test_native_stream.py ../goose-linux")
+    with tempfile.TemporaryDirectory() as tmp:
+        verify(*build_native(Path(tmp), Path(sys.argv[1]).resolve(), instrument=stream_barrier.install))

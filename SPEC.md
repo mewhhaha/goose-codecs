@@ -988,3 +988,104 @@ assertion. The mandatory barrier controls never run on benchmark traffic.
 Both local profiles passed the five rendezvous cases, the ordinary
 slow-reader and reset cases and concurrent expiry, with two Scriptw
 workers and two encoder workers. CI requires them with GOOSE_REQUIRE_LINUX=1.
+
+### C36. Native suspended streams and mixed-client fairness
+
+The interpreted C29 comparison exhibited an initial-chunk delay on the
+next competing fetch after a reset. Tracing fetch, building and built
+with the C33 instrumentation on five identity rounds showed repeated
+dd_init calls on alternating lanes. In the last three rounds those
+initializations took about 252, 304 and 242 ms. A canceled guest's live
+store must still be retired. The opt-in native selector uses L31 to
+retain the worker's immutable compiled module, instantiate a fresh store
+when necessary and run the same imports and suspend/resume protocol.
+No change to encoder policy, deadlines, permit count, packet credit or
+the interpreted fallback. C34's producer remains pinned to L30.
+
+#### Reproduce
+
+The private Linux checkout must contain the C24 pin and
+`c07e97c7c49dd61e015147f09efb6995e49610bf` for L32. Use C29's pinned
+dependencies. The mixed comparison also requires the C27 SHA-verified
+stock DD executable, used only as a separate process. Choose an available
+pair of CPUs. Each command requires all arguments.
+
+```sh
+set -eu
+export GOOSEW_DAEMON=0
+for opt in -O0 -O2; do
+  export GOOSE_OPT="$opt"
+  python3 integration/test_native_stream.py ../goose-linux
+  taskset -c 0,1 python3 integration/bench_mixed.py ../goose-linux --oracle /path/to/stock/dd_server
+done
+```
+
+Hosted jobs test missing-input failures. GOOSE_REQUIRE_LINUX=1 runs
+C29, C35, C34 capture and the native C36 functional suite on a provisioned
+runner. GOOSE_REQUIRE_MIXED=1 requires both the native functional suite
+and matched comparison with GOOSE_LINUX and GOOSE_STOCK_DD. No additional
+permissions or consumer repository writes. Unconfigured jobs print the
+omissions. These commands require Python assertions.
+
+The native functional suite includes all five negotiation modes, C35's
+explicit client release, the original 150 ms guest, four-worker emergency
+cleanup, producer failure, simultaneous deadline cancellation and reuse.
+The L32 trusted linker checks the full Goose build separately from the
+static ELF. The native guest opens inside each Scriptw process. Reject
+missing native support. There is no interpreter fallback in that selector.
+This test stages the public DD server and the in-memory route. It does
+not use persistent route activation, SQL or a live TLS relay.
+
+#### Measurement boundaries
+
+Use identical C34 JS, the same seeded 32 KiB input and two concurrent
+clients. All servers have one executor permit. Each staged server has
+two guest and two encoder processes. Stock DD runs its own interpreted
+scheduler. Wait for data on the small-window client, leave the first
+complete chunk unread and time a second request through the last byte
+and independent decode. Then drain and validate the full 256 KiB bulk
+response. Reset a new slow bulk client after one byte, immediately time
+another complete stream and verify every flush. Require all staged
+cancellations and joins, exact request counts and a bounded socket
+remainder. Record dd_init counts using a single diagnostic write per
+initialization on the staged paths. Rotate the order across servers.
+Report an initial identity round separately, then four rounds per coding
+for 20 samples per column per side. Both held and post-reset totals
+include the JS timer. The first-chunk columns include prefix validation.
+P95 is nearest rank, the 19th of 20 sorted samples. This small distribution
+is sensitive to host load. It does not establish performance on cold
+starts, arbitrary inputs or a production server.
+
+#### Local C36 sample
+
+Linux x86-64 on a shared runner. Each server served 84 exchanges per
+profile. The two staged hosts each canceled 21 responses. P95 in ms.
+
+| Build | Guest | During slow read | First chunk | After reset | First chunk |
+|---|---|---:|---:|---:|---:|
+| -O0 | stock | 313.55 | 170.27 | 313.48 | 166.11 |
+| -O0 | interpreted | 486.30 | 323.01 | 221.07 | 63.44 |
+| -O0 | native | 162.40 | 17.67 | 158.70 | 9.28 |
+| -O2 | stock | 282.41 | 136.02 | 299.45 | 152.93 |
+| -O2 | interpreted | 504.35 | 341.62 | 231.03 | 66.68 |
+| -O2 | native | 162.03 | 17.41 | 159.36 | 8.79 |
+
+The native stage removed the observed warm competing-request delay in
+these runs. The interpreted stage still pays that cost. Both profiles
+reported 23 native and 22 interpreted initializations. Native execution
+does not avoid the reset work. The first competing request on a cold
+second native lane took 766 ms at -O0 and 454 ms at -O2, versus 441
+and 415 ms stock. No claim of cold parity. These measurements are for
+the streamed request while a large writer waits. They exclude the cost
+to fill the first writer's socket before the competing request.
+
+An earlier -O0 interpreted run recorded a 50.45 ms Brotli gap after
+reset, with a 175.15 ms initial delay. No missing or reordered bytes
+occurred. The final runs had no gaps below 70 ms. The client clock
+alone cannot distinguish scheduling delay from late delivery. The
+mandatory C35 handshake passed in both modes of execution, across all
+five representations and both profiles. Keep collecting the original
+timings. Do not treat this as a worst-case bound. The next gate is native
+negotiated delivery from restored routes under mixed load and live
+disconnect during CPU work. C34 replay still uses Linux 70e3f7c and
+regenerated identical bytes and manifest in both profiles.

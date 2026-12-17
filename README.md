@@ -178,3 +178,8 @@ publishes disposable snapshots. The staged native server only reads them.
 [C42](SPEC.md#c42--completion-ownership-during-replacement) checks that
 the two guest and two encoder workers share their generation's Linux
 completion counter during C41. This requires procfs fdinfo access.
+
+[C43](SPEC.md#c43--committed-routes-and-negotiated-delivery) repeats the
+stream checks with the Goose SQL owner, interrupted checkpoint and fresh
+native supervisor. Use `integration/test_control_stream.py` with the C41
+arguments. Adding `--release` requires the still-blocked full DD launch.

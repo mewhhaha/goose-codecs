@@ -15,7 +15,7 @@ def stage(work, checkout, *, sqlite=None, revision=LINUX):
     return ev, select_server(ev, src, sqlite=sqlite), ev.javascript(work)
 
 
-def select_server(ev, src, *, sqlite=None, native=False):
+def select_server(ev, src, *, sqlite=None, native=False, committed=False):
     from event_loop import stage as server, block, cut, replace
     dd = (src / "dd_encoding.goose").read_text()
     install_codecs(src)
@@ -46,7 +46,12 @@ def select_server(ev, src, *, sqlite=None, native=False):
         s = replace(s, "fn pump_fetches() {", "fn pump_fetches() {\n    pump_encodings();")
         return s + pool + (ROOT / "integration/stream_pool.goose").read_text()
 
-    if sqlite is None:
+    if committed:
+        if not native or sqlite is not None:
+            raise ValueError("committed routes require the native owner frame selector")
+        import test_routes
+        entry = test_routes.build(src, codecs=scheduler, native=True, committed=True)
+    elif sqlite is None:
         if native:
             entry = server(src, ev.LOADER, codecs=scheduler, native=True)
         else:

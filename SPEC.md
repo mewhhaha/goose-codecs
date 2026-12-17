@@ -1197,10 +1197,10 @@ for opt in -O0 -O2; do
 done
 ```
 
-Archive Linux L38 with L39 at 1acbd1db05886fb5d5b6b547ab566472a1eb4979.
+Archive Linux b89d44f5115be9ab2d67db4a2fb56e06c7140583 for C41–C43.
 Its read-only route restore still uses dbe93e56. The 17-binding owner
 probe at SQLite 727b2db has been superseded by the separate Linux
-22-binding owner gate at f47ab55. C34 and C36–C40 keep
+22-binding owner gate at bb70d67. C34 and C36–C40 keep
 their own pins. Required mode GOOSE_REQUIRE_RESTORED=1 includes C41 and
 fails on missing inputs. Ordinary hosted jobs only check rejection of
 missing arguments.
@@ -1261,3 +1261,30 @@ took 630–705 ms through interruption and join. At -O2 the median launch
 through the first identity prefix was 341 ms native and 630 ms stock
 over three starts. Use the same public health readiness and limits as C41.
 No claim of complete DD persistence or shared-thread support.
+
+## C43 — committed routes and negotiated delivery
+
+Use the C41 environment and arguments with
+`integration/test_control_stream.py`. GOOSE_REQUIRE_RESTORED=1 requires
+this test too. Both private checkouts must contain the exact commits,
+including SQLite bb70d672885bd55ceb5158ea346c1ce320812e31. Linux L43
+audits the separate memory64 control owner and the staged DD public loop.
+Stock DD provisions the disposable bounded database and initial version.
+Use real Goose SQL for the subsequent deployment, busy-reader commit,
+interrupted checkpoint, recovery and rollback. Validate IDs, all nine
+restore fields, stock reader snapshots and integrity before trusting the
+frame. The harness transports those bytes to the native supervisor.
+
+For identity, gzip, deflate, br and zstd independently require versions
+one, two, two after interruption, two on restart, one after rollback and
+one after recovery. Hold both versions' responses across each switch.
+Require the first decoded chunk before releasing the guest, both final
+chunks and valid trailers. Verify C42 counter ownership, distinct IDs at
+handoff and retirement. Both local profiles passed all ten transitions
+and thirty version observations per profile.
+
+Pass `--release` before the paths for the strict additional executable
+gate. It must fail until a single native DD executable runs the same
+workload. The full entry still lacks env.dd_guest_reset after registration
+of all 22 SQL functions and both completion bindings. The staged controller
+does not exercise the full admin service, a new database or all SQL.

@@ -11,7 +11,7 @@ from test_guest_stream import ALL, decoded, headers, part
 from test_native_stream import build_native
 import reset_stream
 
-LIVE = "1acbd1db05886fb5d5b6b547ab566472a1eb4979"
+LIVE = "b89d44f5115be9ab2d67db4a2fb56e06c7140583"
 SQLITE = "2024-08-13 09:16:08 c9c2ab54ba1f5f46360f1b4f35d849cd3f080e6fc2b6c60e91b16c63f69aalt1"
 
 
@@ -63,39 +63,46 @@ def shared_counter(owner):
     return event
 
 
+def stream(port, mode, version=b"one"):
+    import test_event as ev
+    start = time.perf_counter_ns()
+    with ev.request(port,"stream",mode) as client, ev.response(client) as response:
+        first = prefix(response, mode, version+b"-first")
+        elapsed = (time.perf_counter_ns()-start)/1e6
+        finish(response, mode, first, version)
+    return elapsed
+
+
+def cross(host, old, new, pending, mode):
+    import live_dd
+    import test_event as ev
+    generations = set(live_dd.usage(host.proc.pid))
+    previous, = generations - {pending}
+    assert pending in generations and not counters(host.proc.pid)
+    assert not counters(pending), "unarmed generation owns a completion fd"
+    old_event = shared_counter(previous)
+    with ev.request(host.port,"hold",mode) as client, ev.response(client) as response:
+        first = prefix(response, mode, old+b"-first")
+        host.activate(pending)
+        # Activation arms the new pool before draining the old one.
+        assert shared_counter(pending) != old_event
+        stream(host.port, mode, new)
+        finish(response, mode, first, old)
+        print("crossed",mode,old,new,flush=True)
+
+
 def verify(linux, elf, oracle):
     sys.path.insert(0, str(linux/"integration"))
     import live_dd
-    import test_event as ev
     with sqlite3.connect(":memory:") as db:
         assert db.execute("SELECT sqlite_source_id()").fetchone() == (SQLITE,)
-
-    def stream(port, mode, version=b"one"):
-        start = time.perf_counter_ns()
-        with ev.request(port,"stream",mode) as client, ev.response(client) as response:
-            first = prefix(response, mode, version+b"-first")
-            elapsed = (time.perf_counter_ns()-start)/1e6
-            finish(response, mode, first, version)
-        return elapsed
 
     # Each mode sees both directions. The same lane numbers can be live
     # simultaneously in the old and new pools, with distinct encoder owners.
     modes = iter(ALL*2)
     def switch(host, old, new, pending):
         mode = next(modes)
-        generations = set(live_dd.usage(host.proc.pid))
-        previous, = generations - {pending}
-        assert pending in generations and not counters(host.proc.pid)
-        assert not counters(pending), "unarmed generation owns a completion fd"
-        old_event = shared_counter(previous)
-        with ev.request(host.port,"hold",mode) as client, ev.response(client) as response:
-            first = prefix(response, mode, old+b"-first")
-            host.activate(pending)
-            # Activation arms the new pool before draining the old one.
-            assert shared_counter(pending) != old_event
-            stream(host.port, mode, new)
-            finish(response, mode, first, old)
-            print("crossed",mode,old,new,flush=True)
+        cross(host, old, new, pending, mode)
 
     live_dd.exercise(elf,oracle,transition=switch,workers=4,rounds=2*len(ALL))
     for mode in ALL:

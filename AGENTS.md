@@ -18,6 +18,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Pair native startup validation and streaming on both restored versions. Compare cold and warm DD traffic before changing compilation or caching.
   Cross live deploy and rollback with two open streams in every coding. Keep each encoder with its accepting generation through bounded drain.
   Check eventfd identities in the kernel for both encoder and guest lanes. Keep wakeups scoped to a generation across replacements.
+  Validate negotiated bytes against committed Goose restore frames through restart. Keep the full DD launch gate separate until one executable owns publication and delivery.
   Preserve generation ownership through encoder trailers, resets and lane reuse. Verify cancellation after the first decoded chunk.
   Attribute DD latency on restored routes to interpreter steps, executor waits, transport and encoder work before tuning.
   Require observed producer suspension and writer backpressure before manual test release. Record timer misses alongside latency distributions.

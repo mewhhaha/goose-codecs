@@ -1197,9 +1197,10 @@ for opt in -O0 -O2; do
 done
 ```
 
-Archive Linux L38 at 0034a48a38a653f3e5aa89b7732d74582fdec384.
+Archive Linux L38 with L39 at 1acbd1db05886fb5d5b6b547ab566472a1eb4979.
 Its read-only route restore still uses dbe93e56. The 17-binding owner
-probe at SQLite 727b2db is a separate Linux test. C34 and C36–C40 keep
+probe at SQLite 727b2db has been superseded by the separate Linux
+22-binding owner gate at f47ab55. C34 and C36–C40 keep
 their own pins. Required mode GOOSE_REQUIRE_RESTORED=1 includes C41 and
 fails on missing inputs. Ordinary hosted jobs only check rejection of
 missing arguments.
@@ -1217,7 +1218,7 @@ the old guest entered an infinite loop after sending its first chunk.
 Require exactly one epoch interrupt on the 600 ms drain deadline, an
 incomplete response with no trailer and an available new route.
 
-Local x86-64 observations across both profiles included ten stable samples
+The original L38 run at 0034a48 across both x86-64 profiles included ten stable samples
 per run and 625–661 ms from activation request through interrupt and join.
 Three fresh launches per side used identical backup bytes and public
 GET /healthz readiness. Alternate launch order. Measure through the first
@@ -1237,3 +1238,26 @@ CPU pairs. Stock runs more services. No latency or release guarantee.
 Only the staged native public loop runs on the candidate. Publication
 still needs transactional DD control-plane integration, recovery from
 committed IDs and full SQL behavior before replacement is safe.
+
+## C42 — completion ownership during replacement
+
+Run C41 in both profiles. The same paired command and required CI gate
+now also check the worker notification lifecycle in Linux L39. Require
+Linux procfs access to the fixture processes and eventfd-id in fdinfo.
+Missing kernel evidence fails the paired check.
+
+Before activation the supervisor and unarmed replacement must have no
+eventfd. Check the active loop's counter ID and nonblocking, CLOEXEC and
+non-semaphore flags. All four worker processes must have exactly that
+counter. After activation check the replacement and all its workers
+against a distinct counter ID. L38 arms the replacement before pausing
+the old loop. Continue decoding both streams through trailer completion.
+Check CPU cancellation and generation cleanup as in C41. Guest and codec
+workers enqueue before signaling through the same DD notification module.
+Linux L39 tests counter saturation and the drain race independently.
+
+Both local profiles passed ten transitions each. The 600 ms drain test
+took 630–705 ms through interruption and join. At -O2 the median launch
+through the first identity prefix was 341 ms native and 630 ms stock
+over three starts. Use the same public health readiness and limits as C41.
+No claim of complete DD persistence or shared-thread support.

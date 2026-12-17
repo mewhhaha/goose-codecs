@@ -174,3 +174,7 @@ across live activation, rollback and bounded retirement on one listener.
 The [paired harness](integration/test_live_generation.py) requires both
 private siblings and a pinned stock DD server. The stock control plane
 publishes disposable snapshots. The staged native server only reads them.
+
+[C42](SPEC.md#c42--completion-ownership-during-replacement) checks that
+the two guest and two encoder workers share their generation's Linux
+completion counter during C41. This requires procfs fdinfo access.

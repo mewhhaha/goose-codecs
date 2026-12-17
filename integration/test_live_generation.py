@@ -1,5 +1,6 @@
 """C41. Negotiated stream ownership over live DD replacement and rollback."""
 from pathlib import Path
+import os
 import sqlite3
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from test_guest_stream import ALL, decoded, headers, part
 from test_native_stream import build_native
 import reset_stream
 
-LIVE = "0034a48a38a653f3e5aa89b7732d74582fdec384"
+LIVE = "1acbd1db05886fb5d5b6b547ab566472a1eb4979"
 SQLITE = "2024-08-13 09:16:08 c9c2ab54ba1f5f46360f1b4f35d849cd3f080e6fc2b6c60e91b16c63f69aalt1"
 
 
@@ -35,6 +36,33 @@ def finish(response, mode, first, version):
     assert decoded(mode, pieces, True) == [version+b"-first", version+b"-last"]+[b""]*(len(pieces)-2)
 
 
+def counters(pid):
+    # An eventfd inode does not identify its counter. Linux fdinfo does.
+    events = []
+    for info in (Path("/proc")/str(pid)/"fdinfo").iterdir():
+        try:
+            fields = dict(line.split(":", 1) for line in info.read_text().splitlines())
+        except FileNotFoundError:
+            continue  # a short-lived request socket may already be closed
+        if "eventfd-id" not in fields:
+            continue
+        assert int(fields["eventfd-semaphore"]) == 0
+        required = os.O_NONBLOCK | os.O_CLOEXEC
+        assert int(fields["flags"], 8) & required == required
+        events.append(int(fields["eventfd-id"]))
+    return events
+
+
+def shared_counter(owner):
+    from worker_usage import usage
+    workers = usage(owner)
+    assert len(workers) == 4, workers
+    event, = counters(owner)
+    for pid in workers:
+        assert counters(pid) == [event], (owner, pid, event)
+    return event
+
+
 def verify(linux, elf, oracle):
     sys.path.insert(0, str(linux/"integration"))
     import live_dd
@@ -55,9 +83,16 @@ def verify(linux, elf, oracle):
     modes = iter(ALL*2)
     def switch(host, old, new, pending):
         mode = next(modes)
+        generations = set(live_dd.usage(host.proc.pid))
+        previous, = generations - {pending}
+        assert pending in generations and not counters(host.proc.pid)
+        assert not counters(pending), "unarmed generation owns a completion fd"
+        old_event = shared_counter(previous)
         with ev.request(host.port,"hold",mode) as client, ev.response(client) as response:
             first = prefix(response, mode, old+b"-first")
             host.activate(pending)
+            # Activation arms the new pool before draining the old one.
+            assert shared_counter(pending) != old_event
             stream(host.port, mode, new)
             finish(response, mode, first, old)
             print("crossed",mode,old,new,flush=True)

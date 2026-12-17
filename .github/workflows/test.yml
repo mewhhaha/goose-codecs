@@ -61,7 +61,7 @@ jobs:
             grep -F "REQUIRED usage" restored.log
           done
           case "$GOOSE_REQUIRE_RESTORED" in
-            0) echo '::notice::C32, C33 and C37–C41 NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
+            0) echo '::notice::C32, C33 and C37–C42 NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
             1)
               set -- "${GOOSE_LINUX:?private host required}" "${GOOSE_SQLITE:?private SQLite required}" "${GOOSE_STOCK_DD:?stock server required}"
               .venv/bin/python integration/test_restored.py "$@"

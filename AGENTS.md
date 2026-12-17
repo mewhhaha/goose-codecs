@@ -16,6 +16,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Exercise actual suspended guests, incremental wire visibility and lane-owned encoder state through the DD public poll loop.
   Check negotiated streams on restored stock deployments and rollback using the same pinned Linux harness.
   Attribute DD latency on restored routes to interpreter steps, executor waits, transport and encoder work before tuning.
+  Require observed producer suspension and writer backpressure before manual test release. Record timer misses alongside latency distributions.
   Keep socket delivery under a fixed credit bound and compare whole requests with the same stock DD guest.
 * **Long term** — keep the per-encoder state and wire contracts reusable across
   consumers. Evolve bounded sink interfaces and format capabilities without

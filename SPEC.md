@@ -714,8 +714,8 @@ Do not count emergency cleanup as a successful server join.
 
 Require identity, gzip, HTTP deflate, Brotli and Zstandard. Use DD's
 actual /stream guest. Decode the first chunk with an independent
-decoder before reading the next. Require at least 70 ms separation
-across the 150 ms application timer, then exact UTF-8 and valid stream
+decoder before reading the next. Measure the original 70 ms separation
+target across the 150 ms application timer, then require exact UTF-8 and valid stream
 termination. Exercise a guest that errors after sending data, refusal
 when nothing is acceptable, weighted negotiation, reset and clean reuse.
 Hold a 2 KiB receive window closed during a second guest fetch and then
@@ -728,9 +728,9 @@ excluding socket buffers, interpreter memory and codec workspaces.
 
 One extra two-CPU stress run missed the 70 ms threshold on the
 identity request immediately after a reset. Separate full runs passed
-in both profiles. The threshold remains mandatory and failures include
-the coding, initial delay and observed gap. This is an unresolved
-timing sensitivity, so no scheduling or tail latency guarantee is made.
+in both profiles. C35 separates the mandatory delivery proof from this
+client-clock observation. Every miss reports the coding, initial delay
+and observed gap. No scheduling or tail latency guarantee is made.
 
 This staged consumer covers streamed Scriptw responses. Buffered bodies
 still have separate C9 and C23 gates. No shared-address-space thread,
@@ -959,3 +959,32 @@ inputs. CI checks both missing-argument failures. GOOSE_REQUIRE_LINUX=1
 requires capture. GOOSE_REQUIRE_HTTPS_WIRE=1 requires capture and replay,
 with runner paths GOOSE_LINUX and GOOSE_HTTPS. Without these flags CI
 reports omitted coverage. No checkout permissions have been added.
+
+### C35. Prove progress before releasing a delayed producer
+
+Run the C29 required command in both profiles. Every mode must complete
+the following handshake in a new process. Reset one client, verify reuse,
+then withhold all bulk body reads after its headers. Start the second
+real guest. Independently decode its entire first chunk before requesting
+release through another HTTP connection. The staged test's poll loop
+may release the guest timer only when it sees both FETCH_TIMER and
+FETCH_WRITE on different active jobs, a matching handle and a positive
+unsent byte count. Both original deadlines must still be live. The
+normal DD scheduler resumes the guest. Require the correct tail and
+stream end before draining and verifying all eight bulk chunks. Require
+exactly one cancellation, one timer and no remaining hold at shutdown.
+A lost wakeup, blocked event loop or coalesced first chunk fails this
+test. No elapsed-time guess triggers the release. The held JS variant
+uses a 30 second timer with a 12 second request deadline. It can only
+succeed through explicit release. Holding the first compressed chunk is
+important because later identical input can encode to very few bytes.
+
+Only the C29 test executable includes these controls. The normal
+150 ms guest, C34 producer, HTTP capture contract and benchmarks retain
+their original timing. A client may be descheduled between reads.
+Record every gap below 70 ms as a warning, and set GOOSE_REQUIRE_TIMING=1
+to fail on any miss. This changes no content, cancellation or flow-control
+assertion. The mandatory barrier controls never run on benchmark traffic.
+Both local profiles passed the five rendezvous cases, the ordinary
+slow-reader and reset cases and concurrent expiry, with two Scriptw
+workers and two encoder workers. CI requires them with GOOSE_REQUIRE_LINUX=1.

@@ -48,7 +48,10 @@ response. Request rates include both clients.
 The [raw results](C60.tsv) also include one client, identity responses,
 CPU and wire digests. The [reproduction notes](SPEC.md#c60-results)
 pin the implementation, both stock builds and all tools. These trials
-measure end-to-end HTTP service on a shared host.
+measure end-to-end HTTP service on a shared host. A [follow-up
+probe](SPEC.md#c61--shared-chain-probe-trial-rejected) improved the
+isolated fast encoder but lost two release runs to stock. Its [six
+trials](C61.tsv) remain separate. The library retains C60.
 
 #### C59 · Previous comparison
 

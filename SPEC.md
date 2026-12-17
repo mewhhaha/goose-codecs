@@ -2216,3 +2216,60 @@ The standalone 32 MiB live gzip test peaked at 2552 KiB fast and 4688
 KiB release. Those figures include the process and exclude the DD pool.
 Both clean local workflow replays passed, plus the paired owner checks.
 Private gates omitted by the default workflow remain separate.
+
+## C61 — Shared chain probe trial, rejected
+
+The C60 two-position loop called a helper for every definite literal
+even though the fast build did not remove the calls. The trial kept
+two positions in the loop and called one shared chain probe only on a
+possible filter hit. Both positions still read the current head and bucket before
+committing all links, tokens and counts in order. Never speculate past
+a possible match. The probe preserves the exact search depth, distance
+and fallback matcher. The admission, owner, scratch and filter bounds
+remain those of C60.
+
+Use the C60 commands with the same C59 control and the same two stock
+executables. The extra stream test moves immediate repetition across
+both parities of the lookahead, token and window boundaries. For greedy
+levels 1, 2 and 3 require the digest of every piece including lengths
+from both C60 profiles and stock decoding after each flush. The digest
+includes empty responses. The complete 17-test stream suite, live test,
+owner probe, detached application, staged DD and Pen components are
+required in each direct profile.
+
+The single-CPU isolated profile showed median match and token time of
+2.049 vs C59's 2.151 ms in fast and 1.976 vs 2.222 ms in release.
+C61 won 46/65 and 48/65 pairs respectively. Total time was 2.651 vs
+2.752 ms and 2.525 vs 2.749 ms. Live gzip at 32 MiB peaked at 2560 and
+4692 KiB in the two profiles. The worker model and per-writer 256 KiB
+match filter are unchanged. The small difference in sampled RSS does not establish a change in
+memory use.
+
+
+The shipped code retains C60. To reproduce the rejected arm, take a
+disposable checkout of `17f61fd097e6c1c238902fab2537e475a392a25e`,
+apply [the isolated change](docs/experiments/C61.diff) with git apply,
+then repeat the C60 commands above. Both profiles ran concurrently
+on separate pairs of logical CPUs. Other local tests and builds overlapped,
+including a Linux build and codec conformance checks. Keep [all six
+series](C61.tsv) separate from C60. These runs directly compare against
+C59 and native stock DD. The separate C60 series had different load.
+
+Each cell shows trial / C59 / native stock DD. Each server returned 240
+two-client gzip responses per row with the original wire checks.
+
+| Build | Run | p50 (ms) | p95 (ms) | Requests/s |
+|---|---|---:|---:|---:|
+| `-O0` | A | 13.301 / 13.79 / 12.411 | 17.048 / 20.063 / 15.197 | 140.915 / 131.609 / 148.911 |
+| `-O0` | B | 13.132 / 13.482 / 12.023 | 20.63 / 20.108 / 17.872 | 137.022 / 132.911 / 150.672 |
+| `-O0` | C | 14.741 / 14.775 / 12.836 | 23.284 / 22.639 / 17.352 | 112.615 / 122.257 / 142.69 |
+| `-O2` | A | 11.381 / 11.441 / 13.089 | 15.232 / 18.092 / 19.977 | 158.615 / 150.22 / 131.149 |
+| `-O2` | B | 11.527 / 11.899 / 12.462 | 25.079 / 21.482 / 20.632 | 117.611 / 131.653 / 135.033 |
+| `-O2` | C | 11.532 / 11.553 / 12.541 | 18.223 / 16.68 / 16.57 | 125.243 / 138.185 / 144.127 |
+
+Release B and C lost to stock on both p95 and throughput. Fast missed stock
+in all three two-client runs. Improvements in the isolated match loop
+did not produce a repeatable end-to-end win, and duplicating the table
+updates increases maintenance. Keep the extra parity fixture in the
+regular suite. Both the trial and retained code passed all 17 stream
+tests in both profiles.

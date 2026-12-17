@@ -1,0 +1,93 @@
+diff --git a/src/codecs/deflate.goose b/src/codecs/deflate.goose
+index db325aa..d87a9b1 100644
+--- a/src/codecs/deflate.goose
++++ b/src/codecs/deflate.goose
+@@ -350,29 +350,14 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
+
+-inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64, dist: i64, depth: i64) -> bool {
+-    let c = key >> 16;
+-    let hash = df_hash3(key);
+-    let head = w.head[hash];
+-    // Every possible match lies within 32506 bytes, at most 127
+-    // buckets of 256 bytes back, even across a 16-bit wrap. A rebase
+-    // subtracts a multiple of 65536. A stale hit costs a normal probe.
+-    // Bias by 128 so a zero-filled table starts out cold.
+-    let bucket = ((pos + base) >> 8) ^ 128;
+-    let last = w.recent[key & 0x3ffff];
+-    if ((bucket - last) & 128) == 0 {
+-        let limit = max(0, pos - dist);
+-        var cur = (head as i64) - base;
+-        var left = depth;
+-        while cur >= limit && w.window[cur] != c {
+-            left--;
+-            cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
+-            if left == 0 { break; }
+-        }
+-        if cur >= limit && left > 0 { return false; }
++// Only a filter hit needs the chain walk. Keep it shared by the two
++// probes so both have exactly the original distance and search budgets.
++fn df_possible(w: const Deflate&, cur0: i64, pos: i64, c: u32) -> bool {
++    let limit = max(0, pos - w.max_dist);
++    var cur = cur0;
++    var left = w.chain;
++    while cur >= limit && w.window[cur] != c {
++        left--;
++        cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - w.chain_base;
++        if left == 0 { break; }
+     }
+-    w.prev[pos & (DF_WSIZE - 1)] = head;
+-    w.head[hash] = (pos + base) as! i32;
+-    w.recent[key & 0x3ffff] = bucket as! u8;
+-    w.tokens[token] = c;
+-    w.lit_freq[c]++;
+-    return true;
++    return cur >= limit && left > 0;
+ }
+@@ -389,4 +374,2 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
+     let stop = start + count;
+-    let dist = w.max_dist;
+-    let depth = w.chain;
+     let base = w.chain_base;
+@@ -397,3 +380,19 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
+         key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
+-        if !df_literal_step(w,key,pos,token,base,dist,depth) { break; }
++        let c = key >> 16;
++        let hash = df_hash3(key);
++        let head = w.head[hash];
++        // Every possible match lies within 32506 bytes, at most 127
++        // buckets of 256 bytes back, even across a 16-bit wrap. A rebase
++        // subtracts a multiple of 65536. A stale hit costs a normal probe.
++        // Bias by 128 so a zero-filled table starts out cold.
++        let bucket = ((pos + base) >> 8) ^ 128;
++        let last = w.recent[key & 0x3ffff];
++        if ((bucket - last) & 128) == 0 {
++            if df_possible(w, (head as i64) - base, pos, c) { break; }
++        }
++        w.prev[pos & (DF_WSIZE - 1)] = head;
++        w.head[hash] = (pos + base) as! i32;
++        w.recent[key & 0x3ffff] = bucket as! u8;
++        w.tokens[token] = c;
++        w.lit_freq[c]++;
+         pos++;
+@@ -401,4 +400,20 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
+         if pos == stop { break; }
++
++        // Second position of the same pair. Keep the table updates in
++        // order even for identical hashes. Calling a step helper on every
++        // byte costs a call on the fast backend, even with inline.
+         key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
+-        if !df_literal_step(w,key,pos,token,base,dist,depth) { break; }
++        let c2 = key >> 16;
++        let hash2 = df_hash3(key);
++        let head2 = w.head[hash2];
++        let bucket2 = ((pos + base) >> 8) ^ 128;
++        let last2 = w.recent[key & 0x3ffff];
++        if ((bucket2 - last2) & 128) == 0 {
++            if df_possible(w, (head2 as i64) - base, pos, c2) { break; }
++        }
++        w.prev[pos & (DF_WSIZE - 1)] = head2;
++        w.head[hash2] = (pos + base) as! i32;
++        w.recent[key & 0x3ffff] = bucket2 as! u8;
++        w.tokens[token] = c2;
++        w.lit_freq[c2]++;
+         pos++;

@@ -118,6 +118,27 @@ class StreamTest(unittest.TestCase):
             frames = b"".join(struct.pack("<I", len(b)) + b for _, b in replies)
             self.assertEqual(hashlib.sha256(frames).hexdigest(), reference)
 
+    def test_literal_pairs(self):
+        # The second fast probe can depend on the very first insertion.
+        # Move immediate repetition across both parities, the lookahead
+        # minimum, a full token buffer and the end of the rolling window.
+        rng = random.Random(4809)
+        ops = []
+        for n in (0,1,2,3,259,260,261,262,263,16382,16383,16384,16385,
+                  32766,32767,32768,32769):
+            prefix = rng.randbytes(n)
+            for value in (b"\x00", b"\xff", b"X"):
+                ops.extend([(b"P", prefix+value*2), (b"P", value),
+                            (b"P", value*259+prefix[-13:]), (b"F", b"")])
+        ops.append((b"E",b""))
+        digest = hashlib.sha256()
+        for level in (1,2,3):
+            for _,data in self.verify(GZIP,level,ops):
+                digest.update(struct.pack("<I",len(data)))
+                digest.update(data)
+        # 578d707 including the length and content of every emitted piece.
+        self.assertEqual(digest.hexdigest(),"6ec72ac64c470e710d7d6f4629063c101d10930d201c6ed58bb5447f86469efc")
+
     def test_dense_tree_ties(self):
         # Exercise both sides of the histogram cutoffs and a nonuniform
         # alphabet that selects dynamic coding. Preserve each frame length.

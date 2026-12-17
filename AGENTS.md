@@ -106,3 +106,9 @@ from transient scratch memory. Next isolate fast-build CPU and shared-host
 tail variance with all paired trials retained. Longer term, require both
 consumer-level gains and bounded resident memory under sustained mixed
 traffic before changing the worker or stream model.
+
+C61 rejected duplicating the per-literal update after mixed public
+results. Keep the paired-boundary stream test. For the next fast-build
+investigation, measure helper calls in the direct backend alongside the
+same HTTP control. Prefer improvements to generated code that keep one
+source of truth for token and history updates.

@@ -15,7 +15,7 @@ the source distribution.
 | Zstandard | C5, C17 and C19 validate compressed blocks, frame checksums and bounded sequences | One frame and 8 MiB window by default. Explicit sequence limits up to 65536 frames and 64 MiB. No external dictionary. |
 | Streaming and memory | C6–7 and C14–19 check flush visibility, rejection, truncation, cancellation and RSS on named fixtures | Drain each output. Decoder plaintext stays provisional until EOF and successful finish. No guarantee for arbitrary caller retention or simultaneous bodies. |
 | DD and Pen | integration/test_dd.py, test_workers.py and test_pen.py compare staged consumers. Routed owner gates additionally require private Linux. | Staged opt-in paths. Keep fallback and availability negotiation. No rollout, native-thread parity or all-traffic latency guarantee. |
-| DD capacity | C52 and C58 compare fixed guest, client count and eight-flush wire against native stock | Two CPUs and loopback. Gzip remains slower in the measured workload. Scheduling trials C56–57 were rejected. |
+| DD capacity | C52 and C58–61 compare a fixed guest, client count and eight-flush wire against native stock DD | Two CPUs and loopback. C60 release beat stock in the two-client gzip series. Fast trailed stock. Scheduling trials C56–57 and the C61 probe were rejected. |
 | HTTPS and release | Separate consumer gates, independent review and local and hosted evidence at release pins | No HTTPS exercise in C58. Missing credentials or a blocked hosted run cannot satisfy a gate. |
 
 ## Reproduce

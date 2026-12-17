@@ -15,7 +15,7 @@ def stage(work, checkout, *, sqlite=None, revision=LINUX):
     return ev, select_server(ev, src, sqlite=sqlite), ev.javascript(work)
 
 
-def select_server(ev, src, *, sqlite=None, native=False, committed=False, routed=False):
+def select_server(ev, src, *, sqlite=None, native=False, committed=False, routed=False, provider=None):
     from event_loop import stage as server, block, cut, replace
     dd = (src / "dd_encoding.goose").read_text()
 
@@ -47,7 +47,7 @@ def select_server(ev, src, *, sqlite=None, native=False, committed=False, routed
 
     if routed:
         from dd_owner import install
-        scheduler = install(src)
+        scheduler = (provider or install)(src)
     else:
         # C34 and its HTTPS consumer pin the original phase hooks.
         install_codecs(src)

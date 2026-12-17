@@ -99,3 +99,10 @@ Measure the remaining fast-build CPU gap with paired DD and stock traffic.
 Over time favor smaller per-stream history and independent throughput
 evidence across real inputs. Avoid fixture-specific shortcuts, weaker
 levels and speculative queue changes.
+
+C60 compares the single-piece owner with the original writer, including
+the fallback boundary and failed writes. Keep the output budget distinct
+from transient scratch memory. Next isolate fast-build CPU and shared-host
+tail variance with all paired trials retained. Longer term, require both
+consumer-level gains and bounded resident memory under sustained mixed
+traffic before changing the worker or stream model.

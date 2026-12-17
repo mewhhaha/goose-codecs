@@ -1,3 +1,38 @@
+import codecs.owner;
+
+// The new result path must preserve the fixed-slice interface's bytes
+// including empty flushes and both sides of the 32 KiB input boundary.
+fn compare_outputs(raw: const u8[:]) {
+    var fixed = codecs::Owner {};
+    var owned = codecs::Owner {};
+    var wire: u8[>..] = [];
+    var buffer: u8[>..] = [];
+    buffer.resize(400000,0);
+    let lengths: i64[8] = [1,32767,0,32768,32769,257,61441,0];
+    for kind in 1..5 {
+        for pass in 2 {
+            assert(codecs::encoder_new(fixed,0,kind));
+            assert(codecs::encoder_new(owned,0,kind));
+            var pos = 0;
+            for n,i in lengths {
+                let input = raw[pos..pos+n];
+                let end = i+1 == lengths.len;
+                let k = codecs::encoder_write(fixed,0,input,buffer[..],end);
+                let m = codecs::encoder_write_owned(owned,0,input,wire,buffer.len,end);
+                assert(k >= 0 && k == m && m == wire.len && buffer[..k] == wire[..]);
+                assert(fixed.kind[0] == owned.kind[0]);
+                pos += n;
+            }
+        }
+        for n in [32767,32769] {
+            assert(codecs::encoder_new(owned,0,kind));
+            assert(codecs::encoder_write_owned(owned,0,raw[..n],wire,1,false) < 0);
+            assert(owned.kind[0] == 0 && wire.len == 0);
+            assert(codecs::encoder_write_owned(owned,0,raw[..n],wire,buffer.len,true) < 0);
+        }
+    }
+}
+
 fn saturated(fd: i64) {
     var tokens: i64[16] = [0;16];
     for round in 8 {
@@ -40,6 +75,7 @@ fn main() {
     var raw: u8[>..] = [];
     while read_stdin(raw,1048576) {}
     assert(raw.len == 270123);
+    compare_outputs(raw);
     saturated(fd);
     for kind in 1..5 {
         var job = EncodeJob { sid: 12, slot: ENCODE_JS_PART, conn: 1, handle: 77, codec: kind, .. };

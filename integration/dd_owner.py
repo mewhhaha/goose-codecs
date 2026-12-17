@@ -27,8 +27,10 @@ def install(src, *, full=False):
                 "fn encode_work(job: const EncodeJob&, result: Encoded&, stream: codecs::Owner&, index: i64)")
     s = replace(s, "    let ctx = if job.encoder == 0 { encoder_new(job.codec) } else { job.encoder };",
                 "    let ready = if job.encoder == 0 { codecs::encoder_new(stream,index,job.codec) } else { stream.kind[index] == job.codec };")
+    s = replace(s,"    data.resize(body.len + body.len / 8 + 1024, 0);",
+                "    let budget = body.len + body.len / 8 + 1024;")
     s = cut(s, "    let n = encoder_write", "    if job.slot == ENCODE_BODY",
-            "    let n = if ready { codecs::encoder_write(stream,index,body,data[..],finish) } else { -1 };\n")
+            "    let n = if ready { codecs::encoder_write_owned(stream,index,body,data,budget,finish) } else { -1 };\n")
     s = cut(s, "thread_fn encoding_worker", "fn reserve_encoding", (ROOT/"integration/dd_owner.goose").read_text()+"\n")
     s = cut(s, "    if g_encoding.threads.len == 0", "    g_encoding.reserved += 1;",
             "    if g_encoding.threads.len == 0 { start_pool(); }\n")

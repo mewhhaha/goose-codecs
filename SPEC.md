@@ -2126,3 +2126,39 @@ Separate paired tests exercised the private encoder owner and the measured
 restored servers. The default workflow omits other private paired gates.
 GitHub Actions reported that account billing prevented the hosted jobs
 from starting. No deployment or production readiness follows from C59.
+
+## C60 — Single-piece owner output and literal pairs
+
+Keep the C59 memory budget, full history, level, block boundaries and
+match depth. Visit two definite literals per inner loop when available.
+The first updates every hash link, token and frequency before the second
+probe. Stop at the first possible match or the original input or token
+limit. A four- or eight-step unroll cost more in exploratory release
+profiles. No reduced search or special case for the measured bytes
+is permitted.
+
+The serial DD owner can use its private result as the scratch buffer
+for a single input of at most 32768 bytes. Apply push and the original
+flush or finish exactly once. Discard output and drop the stream on a
+codec or output-budget failure. Larger inputs use the same fixed-slice
+writer and bounded steps. Callers must bound the input and output budget
+before calling, use a distinct non-aliased result and ignore it on error.
+The output budget is a delivery cap. During the call the result can hold
+one full emission before the length check. The staged DD adapter retains
+the 16 MiB admission limit and input + floor(input/8) + 1024 byte budget.
+For 32 KiB this removes a 37888-byte prefill and the scratch-to-result
+copy. It does not guarantee a corresponding RSS saving. Each initialized
+Deflate writer still has the C59 256 KiB filter, up to 4 MiB across 16
+initialized slots in two workers, in addition to the codec state and
+queues. No new retained per-stream state or queue capacity.
+
+Run the C59 tests and private owner gate. Compare both output interfaces
+byte for byte across all four HTTP codecs, two passes, empty pieces, 1,
+257, 32767, 32768, 32769 and 61441 bytes. Test short output on both sides
+of the threshold, terminal state and slot reuse. Keep the independent
+flush, frame, cancellation, saturation, stale result and decode checks.
+Use `tests/profile_gzip.py --c59` and the C47 HTTP command with
+`--native-stock "$NATIVE_STOCK" --series --c59` in both profiles.
+Fetch commit `d411cd43dd67203d1082506ceb5a2e69d4bbfaf6` in the local
+history first. The harness stages its own DD adapter as well as its
+codec sources to preserve the original comparison.

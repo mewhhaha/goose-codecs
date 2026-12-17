@@ -47,3 +47,25 @@ fn encoder_write(s: Owner&, i: i64, input: const u8[:], output: u8[:], final: bo
     if final || n < 0 { encoder_drop(s,i); }
     return n;
 }
+
+// The DD worker owns the result and can discard it on failure. For one
+// bounded piece, use the result as scratch. Preserve the same output
+// budget and terminal state as the fixed-slice interface.
+fn encoder_write_owned(s: Owner&, i: i64, input: const u8[:], out: u8[>..]&, limit: i64, final: bool) -> i64 {
+    if i < 0 || i >= s.kind.len || s.kind[i] == 0 { return -1; }
+    out.clear();
+    if limit < 0 { encoder_drop(s,i); return -1; }
+    if input.len > 32768 {
+        out.resize(limit,0);
+        let n = encoder_write(s,i,input,out[..],final);
+        if n < 0 { out.clear(); } else { out.resize(n); }
+        return n;
+    }
+    var rc: i64 = -1;
+    if s.kind[i] == BR { rc = emit_piece(s.br[i],input,out,true,final); }
+    else if s.kind[i] == ZSTD { rc = emit_piece(s.zs[i],input,out,true,final); }
+    else { rc = emit_piece(s.def[i],input,out,true,final); }
+    if final || rc != 0 || out.len > limit { encoder_drop(s,i); }
+    if rc != 0 || out.len > limit { out.clear(); return if rc != 0 { rc } else { -1 }; }
+    return out.len;
+}

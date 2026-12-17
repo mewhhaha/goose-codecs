@@ -19,16 +19,19 @@ fn write_chunk<T>(state: T&, input: const u8[:], dst: u8[:], final: bool) -> i64
     loop {
         let n = min(input.len-at, 32768);
         scratch.clear();
-        let rc = push(state, input[at..at+n], scratch);
+        let rc = emit_piece(state,input[at..at+n],scratch,at+n == input.len,final);
         if rc != 0 { return rc; }
         at += n;
-        if at == input.len {
-            let end_rc = if final { finish(state, scratch) } else { flush(state, scratch) };
-            if end_rc != 0 { return end_rc; }
-        }
         if scratch.len > dst.len-wrote { return -1; }
         dst[wrote..wrote+scratch.len].move_from(scratch);
         wrote += scratch.len;
         if at == input.len { return wrote; }
     }
+}
+
+// A single bounded input step, shared by fixed and owned outputs.
+fn emit_piece<T>(state: T&, input: const u8[:], out: u8[>..]&, last: bool, final: bool) -> i64 {
+    let rc = push(state,input,out);
+    if rc != 0 || !last { return rc; }
+    return if final { finish(state,out) } else { flush(state,out) };
 }

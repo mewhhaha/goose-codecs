@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 from statistics import median
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,6 +22,7 @@ import profile_gzip
 import cpu_split
 import queue_profile
 
+C59 = "d411cd43dd67203d1082506ceb5a2e69d4bbfaf6"
 ROUNDS = 20
 NATIVE = "66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619"
 CONTROL = "38ab9ebcaff9c8696d4026b0a59167ed4518f2dcd498faa689808e5cb3a86179"
@@ -141,18 +143,31 @@ def measure(ev, ports, cohorts, rounds, splits, single):
 
 
 def build_prior(work, sqlite, instrument, single):
-    # Use the same staged Linux revision and DD queue adapter. Switch only
-    # the codec source link in the disposable tree, before the traced build.
+    # Preserve the C59 adapter as well as its codec implementation.
+    # Older comparisons vary the codec only, as in their original series.
     from guest_stream import select_server
     import native_audit
     previous = None if single else profile_gzip.baseline(work)
+    provider = None
+    if previous is not None:
+        # Use the immutable, pinned pre-change adapter so the previous
+        # library needs no support for the new owned output interface.
+        import importlib.util
+        selector = work/"integration"
+        selector.mkdir()
+        for path in ("dd_owner.py","dd_owner.goose"):
+            (selector/path).write_bytes(subprocess.check_output(
+                ["git","show",C59+":integration/"+path],cwd=profile_gzip.ROOT))
+        (work/"src").mkdir()
+        (work/"src/codecs").symlink_to(previous)
+        spec = importlib.util.spec_from_file_location("prior_owner",selector/"dd_owner.py")
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        provider = old.install
     def select(ev, src):
-        entry = select_server(ev, src, native=True, sqlite=sqlite, routed=True)
+        entry = select_server(ev, src, native=True, sqlite=sqlite, routed=True,provider=provider)
         link = src/"codecs"
-        assert link.is_symlink() and link.resolve() == profile_gzip.ROOT/"src/codecs"
-        if previous is not None:
-            link.unlink()
-            link.symlink_to(previous)
+        assert link.is_symlink() and link.resolve() == (previous or profile_gzip.ROOT/"src/codecs")
         instrument(entry)
         return entry
     build = work/"prior"
@@ -216,6 +231,12 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if "--c59" in args:
+        if set(args) & {"--compare", "--before-filter", "--before-slide", "--single"}:
+            raise SystemExit("choose one baseline")
+        args.remove("--c59")
+        profile_gzip.BASE = C59
+        args.append("--compare")
     if "--before-filter" in args:
         if set(args) & {"--compare", "--before-slide", "--single"}:
             raise SystemExit("choose one baseline")
@@ -249,6 +270,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--single] [--series] [--split|--queue]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--single] [--series] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
          compare=compare, series=series, split=split, queue=queue, single=single)

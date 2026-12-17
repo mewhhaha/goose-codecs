@@ -348,6 +348,35 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
     w.block_bytes += len;
 }
 
+inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64, dist: i64, depth: i64) -> bool {
+    let c = key >> 16;
+    let hash = df_hash3(key);
+    let head = w.head[hash];
+    // Every possible match lies within 32506 bytes, at most 127
+    // buckets of 256 bytes back, even across a 16-bit wrap. A rebase
+    // subtracts a multiple of 65536. A stale hit costs a normal probe.
+    // Bias by 128 so a zero-filled table starts out cold.
+    let bucket = ((pos + base) >> 8) ^ 128;
+    let last = w.recent[key & 0x3ffff];
+    if ((bucket - last) & 128) == 0 {
+        let limit = max(0, pos - dist);
+        var cur = (head as i64) - base;
+        var left = depth;
+        while cur >= limit && w.window[cur] != c {
+            left--;
+            cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
+            if left == 0 { break; }
+        }
+        if cur >= limit && left > 0 { return false; }
+    }
+    w.prev[pos & (DF_WSIZE - 1)] = head;
+    w.head[hash] = (pos + base) as! i32;
+    w.recent[key & 0x3ffff] = bucket as! u8;
+    w.tokens[token] = c;
+    w.lit_freq[c]++;
+    return true;
+}
+
 // Greedy levels need no delayed decision. Gather a run of definite
 // literals with a rolling prefix, preserving the chain at every offset.
 // Stop BEFORE an ambiguous position. The ordinary matcher inserts that
@@ -366,31 +395,12 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
     var token = w.ntok;
     while pos < stop {
         key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
-        let c = key >> 16;
-        let hash = df_hash3(key);
-        let head = w.head[hash];
-        // Every possible match lies within 32506 bytes, at most 127
-        // buckets of 256 bytes back, even across a 16-bit wrap. A rebase
-        // subtracts a multiple of 65536. A stale hit costs a normal probe.
-        // Bias by 128 so a zero-filled table starts out cold.
-        let bucket = ((pos + base) >> 8) ^ 128;
-        let last = w.recent[key & 0x3ffff];
-        if ((bucket - last) & 128) == 0 {
-            let limit = max(0, pos - dist);
-            var cur = (head as i64) - base;
-            var left = depth;
-            while cur >= limit && w.window[cur] != c {
-                left--;
-                cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
-                if left == 0 { break; }
-            }
-            if cur >= limit && left > 0 { break; }
-        }
-        w.prev[pos & (DF_WSIZE - 1)] = head;
-        w.head[hash] = (pos + base) as! i32;
-        w.recent[key & 0x3ffff] = bucket as! u8;
-        w.tokens[token] = c;
-        w.lit_freq[c]++;
+        if !df_literal_step(w,key,pos,token,base,dist,depth) { break; }
+        pos++;
+        token++;
+        if pos == stop { break; }
+        key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
+        if !df_literal_step(w,key,pos,token,base,dist,depth) { break; }
         pos++;
         token++;
     }

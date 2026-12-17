@@ -10,7 +10,7 @@ from test_guest_stream import verify
 from test_transport import prerequisites
 from worker_host import archive_linux
 
-NATIVE = "71cf57cafe3c880fa482bc07c9d5cec27aa46b8d"
+NATIVE = "c9bf7c263cd6fcb88248c93b89560baeebe230a5"
 
 
 def build_native(work, checkout, *, instrument, sqlite=None):

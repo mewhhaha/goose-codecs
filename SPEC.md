@@ -1005,7 +1005,7 @@ the interpreted fallback. C34's producer remains pinned to L30.
 #### Reproduce
 
 The private Linux checkout must contain the C24 pin and
-`c07e97c7c49dd61e015147f09efb6995e49610bf` for L32. Use C29's pinned
+`c9bf7c263cd6fcb88248c93b89560baeebe230a5` for L32–L35. Use C29's pinned
 dependencies. The mixed comparison also requires the C27 SHA-verified
 stock DD executable, used only as a separate process. Choose an available
 pair of CPUs. Each command requires all arguments.
@@ -1031,7 +1031,7 @@ The native functional suite includes all five negotiation modes, C35's
 explicit client release, the original 150 ms guest, four-worker emergency
 cleanup, producer failure, simultaneous deadline cancellation and reuse.
 The L32 trusted linker checks the full Goose build separately from the
-static ELF. The native guest opens inside each Scriptw process. Reject
+static ELF. Each process opens a local instance of the inherited template. Reject
 missing native support. There is no interpreter fallback in that selector.
 This test stages the public DD server and the in-memory route. It does
 not use persistent route activation, SQL or a live TLS relay.
@@ -1102,3 +1102,39 @@ Zstd reader, competing request, incomplete gzip response and Brotli reset
 must leave no outstanding jobs or codec reservations. Check that the
 control image remains byte-identical and no files are added. C34 keeps its
 own producer pin. These are offline backups with no live control edits.
+
+## C38 — cold restart and warm traffic
+
+Use C37's checkout and oracle arguments with
+`python3 integration/bench_native_restored.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server`.
+Set `GOOSEW_DAEMON=0` and test both optimization profiles. Required in the
+C37 paired mode. Alternate order across three fresh process launches per
+side. Use the same stock rollback backup, JS and Host, with one active
+request at a time. Check the identity stream first, the selected version,
+then a warm stream per mode. Every sample includes chunk decoding and
+guest tail verification. The timed endpoint is the first decoded chunk.
+Launch includes process startup and restore. Stock DD uses the private
+readiness endpoint with 50 ms polling and serves its full application.
+The staged host signals readiness at listen and serves only the public
+subset. This is a process restart test with a warm OS file cache.
+
+Before L35, worker opening accounted for 240–451 ms, including another
+compilation of the module. Guest init took 0.4–1.2 ms. L35 compiles once
+per restored key and opens a private store on inherited code. Count two
+preparations, three opens, three initializations and three closes. Keep
+preparation and startup in launch-to-first measurements.
+
+Local x64 sample, two CPUs per run. Values are medians in milliseconds.
+The before row used the same workload with Linux 71cf57c. The other rows
+used c9bf7c2. The stock row accompanies the optimized run.
+
+| Path | Ready | First after ready | Launch to first | Warm identity | gzip | deflate | br | zstd |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Native before, -O2 | 746.74 | 324.26 | 1071.00 | 0.48 | 1.96 | 3.67 | 2.52 | 4.42 |
+| Native -O2 | 674.25 | 13.44 | 690.25 | 0.39 | 1.62 | 0.98 | 1.44 | 3.70 |
+| Stock | 847.41 | 238.92 | 1086.33 | 13.37 | 13.49 | 13.72 | 13.40 | 13.70 |
+| Native -O0 | 923.36 | 15.69 | 933.55 | 0.51 | 1.58 | 1.07 | 1.09 | 2.91 |
+
+Host load and startup jitter matter. Another optimized sample took
+822.11 ms launch to first. Keep C36's independent mixed-client gate.
+These figures establish neither full-server parity nor a latency SLA.

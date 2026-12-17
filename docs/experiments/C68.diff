@@ -1,0 +1,57 @@
+diff --git a/src/codecs/inflate.goose b/src/codecs/inflate.goose
+index 1bf8f44..af5ea75 100644
+--- a/src/codecs/inflate.goose
++++ b/src/codecs/inflate.goose
+@@ -173,2 +173,23 @@ fn inflate_history(d: const Inflate&) -> i64 { min(d.max_distance, if d.full { I
+
++// History and destination space are checked by both callers. Copy one
++// period from the ring, then double the initialized prefix. A move of
++// the entire match would read unwritten bytes when length > distance.
++fn inflate_copy(d: Inflate&, distance: i64, length: i64) {
++    let dst = d.wpos;
++    var filled = min(distance, length);
++    let src = (dst - distance + INFLATE_WINDOW) & (INFLATE_WINDOW - 1);
++    let first = min(filled, INFLATE_WINDOW - src);
++    d.window[dst..dst+first].move_from(d.window[src..src+first]);
++    if first < filled {
++        d.window[dst+first..dst+filled].move_from(d.window[0..filled-first]);
++    }
++    while filled < length {
++        let n = min(filled, length - filled);
++        d.window[dst+filled..dst+filled+n].copy_from(d.window[dst..dst+n]);
++        filled += n;
++    }
++    d.wpos = dst + length;
++}
++
++
+ // Decodes what of `input` it can, writing at most out.len bytes into out:
+@@ -332,15 +353,3 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
+             if dist > inflate_history(d) { giveback(); fail(ERR_DATA); return false; }
+-            let wpos = d.wpos;
+-            if dist >= length && wpos >= dist {
+-                d.window[wpos..wpos + length].move_from(d.window[wpos - dist..wpos - dist + length]);
+-            } else {
+-                var src = wpos - dist;
+-                if src < 0 { src += INFLATE_WINDOW; }
+-                for k in length {
+-                    d.window[wpos + k] = d.window[src];
+-                    src++;
+-                    if src == INFLATE_WINDOW { src = 0; }
+-                }
+-            }
+-            d.wpos = wpos + length;
++            inflate_copy(d, dist, length);
+         }
+@@ -535,10 +544,3 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
+             let n = min(d.length, INFLATE_WINDOW - d.wpos);
+-            var src = d.wpos - d.dist;
+-            if src < 0 { src += INFLATE_WINDOW; }
+-            for k in n {
+-                d.window[d.wpos] = d.window[src];
+-                d.wpos++;
+-                src++;
+-                if src == INFLATE_WINDOW { src = 0; }
+-            }
++            inflate_copy(d, d.dist, n);
+             d.length -= n;

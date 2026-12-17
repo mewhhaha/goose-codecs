@@ -2783,3 +2783,7 @@ in DD. The C65 x64 binding emits `store_describe`. DD's pinned binding
 lacks that operation. The next comparison requires a trusted emitter
 supporting the original descriptor semantics on these same inputs.
 Rebuilding a different server would change the workload.
+
+## C68 — Runtime comparisons
+
+[Criteria, trial and reproduction](PERFORMANCE.md) separate the [stream matrix](C68.tsv) from the [restored DD workload](C68-DD.tsv). The decoder trial is rejected.

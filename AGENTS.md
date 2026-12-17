@@ -119,3 +119,5 @@ the normal suite. For any future compiler improvement, require a scoped
 implementation, matched DD throughput and p95 in both profiles, plus
 build time, code size and memory evidence. A win in an isolated encoder
 does not justify changing unrelated guest or host code generation.
+
+Use the [per-workload runtime gate](PERFORMANCE.md) for all performance changes. Keep stock losses visible.

@@ -2093,3 +2093,33 @@ release on CPU 0. Match and token time fell from 4.513 to 2.342 ms and
 3.650 to 1.936 ms respectively. Block time fell from 0.761 to 0.293 ms
 and 0.404 to 0.249 ms. The candidate finished sooner in 64 and 63 pairs.
 Require the same 17 output lengths and all gzip bytes on every trial.
+
+### C59 matched HTTP evidence
+
+[C59.tsv](C59.tsv) records three series per profile on the shared AMD
+EPYC 9V74 host. `baseline` is the C58 restored code at 9f9678e with the
+original df9b396 control and added p50 reporting. A and B use
+`52e0bb6d186557bfcf2154f1c17a971ec4a5f43e` with the C58 code as the
+rotating control. `restored` denotes the candidate for each series.
+The stock binary, route, DD revision, CPU affinity, level and checks
+are unchanged from C58. Within each profile, compare rows from the
+same run. The two profiles ran on CPUs 0–1 and 2–3 respectively.
+Other tasks shared the host, including a build on CPU 3 in B.
+No server gets an exclusive timing claim.
+
+Two-client release throughput exceeded native stock by 26.0% and 12.5%
+in A and B. Release p95 improved by 2.386 ms in A and regressed by
+1.412 ms in B. Both edit-profile runs lost to stock on throughput and
+p95, though the new encoder improved throughput over the previous code
+in both. See the [README](README.md#streaming-gzip-against-native-stock-dd)
+for each comparison. The chart uses the harmonic mean of equal-sized
+series using rates reported to three decimals. The one-file DD-JS sizes
+were also rechecked against stock Node.js in both builds. They did not
+change. Encoding that file still trails the stock libraries in speed.
+
+Both local direct workflow replays from clean archives passed their
+default jobs, including the detached package and staged DD and Pen tests.
+Separate paired tests exercised the private encoder owner and the measured
+restored servers. The default workflow omits other private paired gates.
+GitHub Actions reported that account billing prevented the hosted jobs
+from starting. No deployment or production readiness follows from C59.

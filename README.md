@@ -16,31 +16,44 @@ and open release checks.
 
 ### Streaming gzip against native stock DD
 
-**With two clients the release build served 149.71 requests/s versus
-162.99 for stock DD.** The fast build trailed stock by 23.1% and the
-release build by 8.1%. Both had higher p95 latency.
+**Release beat native stock DD on throughput with one and two clients
+in both runs.** With two clients, release also had lower median latency
+in both runs. Its p95 was lower only in run A. Fast still trailed on
+throughput. The encoder now skips impossible match searches and sorts
+dense Huffman counts in linear time. It uses 256 KiB more per resident
+DEFLATE writer.
 
-The [C58 series](SPEC.md#c58--source-package-and-observed-dd-capacity)
-compared a restored DD public route with native stock DD on two logical
-CPUs. Both served the same guest and response over loopback. Eight flushes
-turned 262,144 source bytes into 262,284 gzip bytes on both paths. The
-gzip OS header byte differed. Stock decoding recovered the same body.
+The [C59 comparison](SPEC.md#c59--greedy-match-rejection-and-dense-alphabets)
+used a restored DD public route on two logical CPUs. Both servers ran
+the same guest and served the same body over loopback. Level-two gzip
+with eight flushes turned 262,144 source bytes into 262,284 bytes on both
+paths. Only the gzip OS byte differed from stock. The prior Goose and new
+Goose streams were byte-identical. Stock decoding recovered the same body.
 
-![Streaming gzip requests per second for Goose and stock DD. Stock led with one and two clients in both profiles. At two clients Goose reached 118.99 at O0 and 149.71 at O2.](docs/benchmarks/dd-gzip.svg)
+![Pooled gzip throughput for Goose and stock DD. With two clients, release reached 137.74 versus 116.38 requests per second, and fast reached 100.06 versus 115.13.](docs/benchmarks/dd-gzip.svg)
 
-| Goose build | Clients | Goose req/s | Stock req/s | Goose p95 (ms) | Stock p95 (ms) |
-|---|---:|---:|---:|---:|---:|
-| Fast `-O0` | 1 | 75.22 | 101.60 | 16.136 | 11.788 |
-| Fast `-O0` | 2 | 118.99 | 154.78 | 21.090 | 16.050 |
-| Release `-O2` | 1 | 91.59 | 95.53 | 12.448 | 10.587 |
-| Release `-O2` | 2 | 149.71 | 162.99 | 16.333 | 13.870 |
+Each pair shows **Goose / stock DD**. The graph combines equal request
+counts from runs A and B by dividing total requests by total elapsed
+time. The table keeps latency percentiles separate.
 
-For the **uncompressed control**, two clients reached 613.74 versus
-617.36 requests/s in fast and 522.12 versus 495.19 in release, Goose
-first. Rates include guest execution, queues and HTTP delivery. They
-exclude TLS, deployment and restart. The five cohorts pooled 120 requests
-per server with one client and 240 with two. The shared machine used a
-different CPU pair per profile and measured stock alongside each.
+| Build | Clients | Run | p50 (ms) | p95 (ms) | Requests/s |
+|---|---:|---|---:|---:|---:|
+| `-O0` | 1 | A | 11.753 / 11.15 | 19.153 / 18.386 | 74.033 / 77.011 |
+| `-O0` | 1 | B | 11.651 / 10.436 | 15.253 / 20.783 | 80.773 / 85.766 |
+| `-O0` | 2 | A | 15.887 / 13.299 | 25.977 / 18.714 | 104.999 / 131.045 |
+| `-O0` | 2 | B | 15.319 / 13.838 | 43.03 / 40.696 | 95.57 / 102.66 |
+| `-O2` | 1 | A | 8.953 / 9.649 | 14.369 / 13.747 | 99.787 / 80.633 |
+| `-O2` | 1 | B | 8.06 / 9.003 | 13.788 / 12.443 | 115.537 / 95.696 |
+| `-O2` | 2 | A | 11.73 / 12.695 | 17.019 / 19.405 | 158.325 / 125.666 |
+| `-O2` | 2 | B | 13.739 / 17.298 | 24.222 / 22.81 | 121.89 / 108.376 |
+
+The [full results](C59.tsv) include the initial C58 reproduction, the
+prior encoder as a rotating control, CPU time, identity traffic and wire
+digests. Each run pooled five cohorts of 24 requests per client and
+server. Rates include guest execution, queues and HTTP delivery. They
+exclude TLS, deployment and restart. Other work shared the machine,
+including one release CPU in run B. Treat the two runs as observations,
+without a guarantee of tail latency or sustained capacity.
 
 ### Encoded size against stock Node.js codecs
 
@@ -68,7 +81,7 @@ ratios multiplied by 109,657 and rounded to the nearest byte.
 
 ### Reproducing both comparisons
 
-Use goose-codecs `2894f2c72a4cfa308bc0f8eebbe0abb3c47b08f6` and DD
+Use goose-codecs `52e0bb6d186557bfcf2154f1c17a971ec4a5f43e` and DD
 `ca6dff2f2a5a09cafd2ce8e27f53ab5fccdcbeae`. For HTTP, use the
 [stock build and digest](SPEC.md#c47--matched-public-gzip-and-identity-against-native-stock-dd)
 and [balanced series](SPEC.md#c52--balanced-dd-gzip-series) with
@@ -78,12 +91,12 @@ The restored route uses Linux `5e710baf615d9a952e5b0ee79dc5b69b424b8e49`
 and SQLite `dbe93e56f897e47c2c8084ce982a833032fb070b`.
 
 ```sh
-for opt in -O0 -O2; do
+for opt in -O2 -O0 -O2 -O0; do
   cpus=0,1
   if [ "$opt" = -O2 ]; then cpus=2,3; fi
   GOOSEW_DAEMON=0 GOOSE_OPT="$opt" taskset -c "$cpus" python3 integration/bench_gzip.py \
     ../goose-linux ../goose-sqlite /path/to/stock/dd_server \
-    --native-stock /path/to/native/out/dd_server --compare --series || exit 1
+    --native-stock /path/to/native/out/dd_server --before-filter --series || exit 1
 done
 ```
 

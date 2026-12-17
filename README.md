@@ -210,11 +210,19 @@ cancellation, stale replies and independently decoded HTTP bytes.
 
 [C49](SPEC.md#c49--routed-dd-public-streams-and-full-link) runs that
 owner in the DD public loop and reports the matched stock CPU and wire
-results. The full Linux link still needs HTTP and WebCrypto providers.
+results. This pinned selector predates the composed Linux server. Current
+[Linux L59](https://github.com/mewhhaha/goose-linux/tree/2e6084b41c638944f69b9021bc09fec5c42e05e9)
+runs the private HTTP and WebCrypto fixtures on its persistence binary.
+The restored benchmark here uses the C49 pin throughout.
 
 [C50](SPEC.md#c50--saturated-owner-memory) checks fragment reuse,
 per-process resident high-water marks and stock gzip decoding after
 384 cancelled streams across the two workers.
+
+[C52](SPEC.md#c52--balanced-dd-gzip-series) measures the prior and
+current Goose implementations and native stock DD, with identity
+controls and per-cohort CPU ratios. Add `--compare --series` to C47.
+Use both profiles and preserve the -O0 regression in reports.
 
 ### Clean local workflow replay
 

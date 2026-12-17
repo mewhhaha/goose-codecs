@@ -1,4 +1,4 @@
-"""C44/C47. Matched B12 public traffic on restored and native stock DD."""
+"""C44/C47/C52. Matched B12 public traffic on restored and native stock DD."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from hashlib import sha256
@@ -54,7 +54,7 @@ def reference(work, native, snapshot):
         yield [("stock", port, pid)]
 
 
-def measure(ev, ports):
+def measure(ev, ports, cohorts, rounds):
     children = {name: workers(pid) for name, _, pid in ports}
     assert all(len(pids) == (0 if name == "stock" else 4) for name,pids in children.items())
 
@@ -74,37 +74,56 @@ def measure(ev, ports):
     assert ev.BLOCK == profile_gzip.BLOCK
     for _, port, _ in ports:
         assert ev.read(port, "ok") == b"first-version"
-    for clients in (1, 2):
-        with ThreadPoolExecutor(clients) as pool:
-            for mode, wire in (("identity", ev.BLOCK*8), ("gzip", profile_gzip.expected())):
-                expected = {name: wire for name, _, _ in ports}
-                if mode == "gzip" and "stock" in expected:
-                    expected["stock"] = wire[:9]+b"\x03"+wire[10:]
-                    assert sha256(expected["stock"]).hexdigest() == profile_gzip.STOCK
-                costs = {name: [] for name in expected}
-                elapsed = {name: [] for name in expected}
-                batch_ns = {name: 0 for name in expected}
-                for i in range(ROUNDS+2):
-                    # Balance position across all servers, including the middle.
-                    offset = i % len(ports)
-                    for name, port, pid in ports[offset:] + ports[:offset]:
-                        begin = cpu(name, pid)
-                        start = time.perf_counter_ns()
-                        pending = [pool.submit(sample, port, mode, expected[name]) for _ in range(clients)]
-                        times, ends = zip(*(future.result() for future in pending))
-                        used = (cpu(name, pid)-begin)/clients/1e6
-                        if i >= 2:
-                            costs[name].append(used)
-                            elapsed[name].extend(times)
-                            batch_ns[name] += max(ends)-start
-                for name, _, pid in ports:
-                    assert workers(pid) == children[name]
-                    durations = sorted(elapsed[name])
-                    tail = durations[math.ceil(.95*len(durations))-1]
-                    print(name, mode, clients, len(durations), "CPU median, wall median and p95 (ms)",
-                          *(round(x, 3) for x in (median(costs[name]), median(durations), tail)),
-                          "req/s", round(1e9*len(durations)/batch_ns[name], 1),
-                          "wire", len(expected[name]), sha256(expected[name]).hexdigest(), flush=True)
+    samples = {}
+    for cohort in range(cohorts):
+        for clients in (1, 2):
+            with ThreadPoolExecutor(clients) as pool:
+                for mode, wire in (("identity", ev.BLOCK*8), ("gzip", profile_gzip.expected())):
+                    expected = {name: wire for name, _, _ in ports}
+                    if mode == "gzip" and "stock" in expected:
+                        expected["stock"] = wire[:9]+b"\x03"+wire[10:]
+                        assert sha256(expected["stock"]).hexdigest() == profile_gzip.STOCK
+                    costs = {name: [] for name in expected}
+                    elapsed = {name: [] for name in expected}
+                    batch_ns = {name: 0 for name in expected}
+                    for i in range(rounds+2):
+                        # Balance position across all servers, including the middle.
+                        offset = (i + cohort) % len(ports)
+                        for name, port, pid in ports[offset:] + ports[:offset]:
+                            begin = cpu(name, pid)
+                            start = time.perf_counter_ns()
+                            pending = [pool.submit(sample, port, mode, expected[name]) for _ in range(clients)]
+                            times, ends = zip(*(future.result() for future in pending))
+                            used = (cpu(name, pid)-begin)/clients/1e6
+                            if i >= 2:
+                                costs[name].append(used)
+                                elapsed[name].extend(times)
+                                batch_ns[name] += max(ends)-start
+                    for name, _, pid in ports:
+                        assert workers(pid) == children[name]
+                        durations = sorted(elapsed[name])
+                        tail = durations[math.ceil(.95*len(durations))-1]
+                        samples.setdefault((name,mode,clients), []).append(
+                            (median(costs[name]), durations, batch_ns[name]))
+                        print("cohort", cohort+1, name, mode, clients, len(durations), "CPU median, wall median and p95 (ms)",
+                              *(round(x, 3) for x in (median(costs[name]), median(durations), tail)),
+                              "req/s", round(1e9*len(durations)/batch_ns[name], 1),
+                              "wire", len(expected[name]), sha256(expected[name]).hexdigest(), flush=True)
+
+    if cohorts == 1:
+        return
+    for (name, mode, clients), batches in samples.items():
+        assert len(batches) == cohorts
+        cpu_ms, times, ns = zip(*batches)
+        wall = sorted(x for group in times for x in group)
+        assert len(wall) == rounds*clients*cohorts
+        print("series", name, mode, clients, "CPU min/median/max, pooled wall p95 (ms), req/s",
+              *(round(x, 3) for x in (min(cpu_ms), median(cpu_ms), max(cpu_ms),
+                                       wall[math.ceil(.95*len(wall))-1], len(wall)*1e9/sum(ns))))
+        if name == "restored":
+            baseline = samples[profile_gzip.BASE[:7],mode,clients]
+            ratios = [x/y[0] for x,y in zip(cpu_ms,baseline)]
+            print("paired", mode, clients, "CPU current/prior", *(round(x,4) for x in ratios))
 
 
 def build_prior(work, sqlite):
@@ -125,7 +144,7 @@ def build_prior(work, sqlite):
     return native_audit.compile_and_audit(build, event=True, event_stage=select)
 
 
-def main(linux, sqlite, stock, native=None, *, compare=False):
+def main(linux, sqlite, stock, native=None, *, compare=False, series=False):
     if native is not None and sha256(native.read_bytes()).hexdigest() != NATIVE:
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
@@ -138,7 +157,10 @@ def main(linux, sqlite, stock, native=None, *, compare=False):
             print("::notice::Prior DD revision NOT RUN. Use --compare with git history.")
         snapshots(ev, work/"native/fixture/server", stock, work)
         path = work/"first-version"
-        count = (ROUNDS+2)*6 + 2
+        # Count two sentinels and two warmups per mode/client combination.
+        # Each series cohort measures eight full rotations of three servers.
+        cohorts, rounds = (5,24) if series else (1,ROUNDS)
+        count = cohorts*(rounds+2)*6 + 2
         results = []
         with reference(work, native, path/"control.db") as other, ExitStack() as stack:
             ports = []
@@ -150,12 +172,15 @@ def main(linux, sqlite, stock, native=None, *, compare=False):
                     binary, b"", count, DEADLINE, cwd=directory, leaders=leaders))
                 ports.append((name, port, leaders[0]))
                 results.append(stats)
-            measure(ev, ports + other)
+            measure(ev, ports + other, cohorts, rounds)
             # Keep every worker alive through its last CPU sample.
             for _, port, _ in ports:
                 assert ev.read(port, "ok") == b"first-version"
         for stats in results:
-            assert stats[0].parallel >= 2 and not stats[0].cancelled
+            record, = stats
+            assert record.parallel >= 2 and not record.cancelled
+            assert record.served == count and record.started == count-2
+            assert record.emitted == 8*record.started
 
 
 if __name__ == "__main__":
@@ -163,7 +188,12 @@ if __name__ == "__main__":
     compare = "--compare" in args
     if compare:
         args.remove("--compare")
+    series = "--series" in args
+    if series:
+        args.remove("--series")
+        if not compare or len(args) != 5:
+            raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare] [--series]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
-         compare=compare)
+         compare=compare, series=series)

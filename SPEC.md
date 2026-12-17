@@ -1644,3 +1644,85 @@ medians were 12.037/12.903 ms. For two they were 10.919/11.177 ms.
 Both runs drained 134 requests per restored server, including 1056
 emissions and zero cancellations. This control serializes execution
 and does not measure parallel throughput.
+
+## C52 — balanced DD gzip series
+
+Repeat the C51 public traffic command with `--compare --series` in
+each profile. The series requires both git history and digest-checked
+native stock. In the private workflow set GOOSE_REQUIRE_NATIVE_DD=1
+and GOOSE_REQUIRE_RESTORED=1 with the C47 inputs. This checks out the
+history of this project and requires the C50 source tree. The unpaired
+job verifies rejection of an incomplete series and records the missing
+comparison. The workflow grants no extra repository permissions.
+
+Use the pinned C49 restored selector for both Goose
+executables, switching only the codec tree. This is a steady-state
+measurement of the restored public route. It excludes admission,
+control-plane writes, TLS and restart. Never extrapolate these numbers
+to the separately instrumented Linux persistence executable.
+
+* Keep all three servers and the restored worker PIDs across five
+  cohorts. For each mode and client count discard two warmup batches
+  per cohort. Then measure 24 batches, rotating the three
+  servers by position within each client count. Each runs first, middle
+  and last eight times. Advance the starting position each cohort.
+* Measure process CPU across each supervisor plus its children, divided
+  by requests per batch. Report min, median and max of the five cohort
+  medians, plus each paired ratio. Pool 120 or 240 client observations
+  for nearest-rank wall p95, and divide the full count by total timed
+  batch duration for requests/s. Exclude warmups from every statistic.
+  Preserve identity samples, independent decoding and C51 byte checks.
+* Require 782 completed requests per restored server including two
+  sentinels, 780 streams, 6240 emissions, actual overlap, no cancellations
+  and complete shutdown. Retain the C51 segment oracle. Timing is evidence
+  only. A missing reference cannot pass this mode.
+
+Local Linux x86-64, AMD EPYC 9V74, CPUs 0–3, quota four CPUs. Runs
+used the same B12 request, eight flushes and 262284 gzip bytes. Each
+cell shows **prior / current / stock**. CPU is ms per request.
+
+| Profile | Build | Clients | Gzip CPU ms | Pooled p95 ms | Requests/s | Lower current CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| -O2 | A | 1 | 10.647 / 10.306 / 8.057 | 15.528 / 14.514 / 9.648 | 83.279 / 84.11 / 113.705 | 5/5 |
+| -O2 | A | 2 | 10.652 / 10.404 / 7.736 | 15.65 / 15.206 / 11.022 | 149.525 / 151.71 / 198.405 | 3/5 |
+| -O2 | B | 1 | 11.068 / 10.901 / 8.465 | 16.485 / 18.301 / 14.701 | 81.589 / 76.52 / 101.947 | 5/5 |
+| -O2 | B | 2 | 11.621 / 11.565 / 8.975 | 22.127 / 23.768 / 18.461 | 126.734 / 122.904 / 157.972 | 2/5 |
+| -O0 | A | 1 | 11.575 / 11.875 / 8.229 | 15.841 / 14.953 / 10.607 | 78.981 / 78.204 / 112.362 | 1/5 |
+| -O0 | A | 2 | 12.171 / 12.532 / 8.21 | 18.251 / 20.815 / 15.024 | 133.939 / 124.785 / 188.591 | 0/5 |
+| -O0 | B | 1 | 12.115 / 12.224 / 8.53 | 15.79 / 18.487 / 13.031 | 75.3 / 72.101 / 105.272 | 0/5 |
+| -O0 | B | 2 | 11.99 / 12.185 / 8.26 | 18.353 / 19.476 / 12.682 | 133.805 / 133.654 / 191.52 | 4/5 |
+
+The two builds start independent processes on fresh backups. Each
+three-way comparison uses identical copies of its own backup. The
+following ratios divide current by prior gzip CPU within each cohort.
+Identity CPU medians are in the same order as the first table.
+
+| Profile | Build | Clients | Five paired ratios | Identity CPU ms |
+| --- | --- | ---: | --- | --- |
+| -O2 | A | 1 | 0.9688, 0.9592, 0.9684, 0.976, 0.9985 | 1.261 / 1.219 / 1.348 |
+| -O2 | A | 2 | 0.9679, 0.9879, 1.0013, 1.0029, 0.9758 | 1.438 / 1.388 / 1.425 |
+| -O2 | B | 1 | 0.9849, 0.9953, 0.996, 0.9695, 0.9813 | 1.228 / 1.415 / 1.844 |
+| -O2 | B | 2 | 0.969, 1.0208, 0.9952, 1.0072, 1.0333 | 1.659 / 1.592 / 1.616 |
+| -O0 | A | 1 | 1.0048, 1.016, 0.9964, 1.0411, 1.026 | 1.299 / 1.275 / 1.208 |
+| -O0 | A | 2 | 1.0651, 1.0196, 1.0929, 1.0721, 1.0477 | 1.439 / 1.425 / 1.729 |
+| -O0 | B | 1 | 1.0006, 1.0137, 1.0006, 1.0605, 1.0263 | 1.207 / 1.314 / 1.594 |
+| -O0 | B | 2 | 0.9669, 0.9875, 1.0641, 0.9765, 0.9844 | 1.536 / 1.656 / 1.596 |
+
+At -O2 the single-client CPU ratio was below one in 10/10 cohorts.
+At two clients it was below one in 5/10. The direction of both p95
+and throughput changed on rebuild. Stock remained faster in every
+gzip comparison. At -O0 both builds show higher current median CPU
+at each concurrency, including B with two clients where four paired
+ratios favor current. A median of paired ratios can differ from a
+ratio of medians. The edit-profile regression stays open. Measure
+the encoder processes separately from the request and queue owners
+before changing the search policy. No end-to-end speedup is claimed.
+
+Cold direct host builds in seconds, prior / current, were 21.936 /
+26.641 and 23.869 / 25.179 at -O2 and 10.941 / 11.975 and 10.277 /
+12.910 at -O0. The current host was built first in each pair, so cache
+and setup costs differ. Every restored server reported the required
+counts and zero cancellations. The second run in each profile enforced
+the emission counts in the harness. The first run's counts were checked
+from the recorded server stats. Both profiles passed the unpaired and
+missing-required-input checks locally.

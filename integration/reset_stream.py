@@ -16,7 +16,26 @@ def instrument(entry):
     # complete message in DD's own bounded log after processing the import.
     from event_loop import replace
     marker = "        let e = script_host(s,io,wrt::HOST_GOOSE,event as u32);"
-    entry.write_text(replace(entry.read_text(), marker, marker + """
+    text = replace(entry.read_text(), "        assert(qput(done));", """
+        if probing {
+            var stale = copy(done);
+            stale.sid -= 1;
+            assert(qput(stale));
+            stale.sid = done.sid;
+            stale.handle = done.handle ^ (1 << 32);
+            assert(qput(stale));
+            stale.handle = done.handle;
+            stale.slot = if done.slot == 0 { 1 } else { 0 };
+            assert(qput(stale));
+        }
+        assert(qput(done));""")
+    text = replace(text, "        if !accept_encoded(done) { continue; }", """
+        if !accept_encoded(done) {
+            if probing { write_stderr("discard-encoded\\n"); }
+            continue;
+        }
+        if probing { write_stderr("accept-encoded\\n"); }""")
+    entry.write_text(replace(text, marker, marker + """
         if probing && event == 1 && io.logs[..] == "spin\\n" { write_stderr("in-loop\\n"); }"""))
 
 
@@ -91,6 +110,10 @@ def verify(ev, elf, src, stock, work):
         lines = log.read().splitlines()
     assert lines.count(b"epoch") == lines.count(b"socket-reset") == stats[0].cancelled == total
     assert b"interrupt" not in lines and b"stale-result" in lines
+    accepted = lines.count(b"accept-encoded")
+    assert accepted >= cycles*(len(ALL)-1)*4
+    assert lines.count(b"discard-encoded") == 3*accepted
+    print("encoded operations", accepted, "rejected stale completions", 3*accepted)
     print("negotiated CPU interruption, worker samples", samples, flush=True)
     assert len(samples[0]) == 4 and all(sample.keys() == samples[0].keys() for sample in samples)
     for pid in samples[0]:

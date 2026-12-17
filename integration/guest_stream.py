@@ -28,7 +28,9 @@ def select_server(ev, src, *, sqlite=None, native=False):
         pool = cut(pool, "    if g_encoding.threads.len == 0", "    g_encoding.reserved += 1;")
         pool += block(dd, "fn queue_stream_encoding", "fn stop_encodings")
         pool = replace(pool, "fn queue_stream_encoding(slot:", "fn queue_stream_encoding(lane: i64, slot:")
-        pool = replace(pool, "    assert(qput(work));", "    send_part(lane,work);")
+        pool = replace(pool, "    assert(qput(work));", "    issue_encode(work);\n    send_part(lane,work);")
+        pool = replace(pool, "        g_encoding.pending -= 1;",
+                       "        if !accept_encoded(done) { continue; }\n        g_encoding.pending -= 1;")
         pool = cut(pool, "        if done.slot == ENCODE_JS_PART", "        if done.slot >= 0")
         pool = replace(pool, "                encoder_drop(done.encoder);",
                        """                if done.encoder != 0 {

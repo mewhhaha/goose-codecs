@@ -1085,7 +1085,7 @@ occurred. The final runs had no gaps below 70 ms. The client clock
 alone cannot distinguish scheduling delay from late delivery. The
 mandatory C35 handshake passed in both modes of execution, across all
 five representations and both profiles. Keep collecting the original
-timings. Do not treat this as a worst-case bound. The next gate is native
+timings. Do not treat this as a worst-case bound. See C37–C40 for native
 negotiated delivery from restored routes under mixed load and live
 disconnect during CPU work. C34 replay still uses Linux 70e3f7c and
 regenerated identical bytes and manifest in both profiles.
@@ -1158,3 +1158,22 @@ cycle in all four workers. Require no pending/reserved encoders and a
 byte-identical control backup. The explicit probe mode injects stale
 guest replies and raises fuel to separate interruption from exhaustion.
 The C38 benchmark omits this instrumentation.
+
+## C40 — encoder completion ownership
+
+Use DD's existing sid field in this Scriptw stream selector. Issue one
+positive monotonic ID for each encoder operation. Track at most
+ENCODE_LIMIT outstanding owners (16), including trailer operations that
+may outlive their guest lane. Each completion must match the outstanding
+ID, operation slot, connection index and generation-tagged TCP handle
+before it may release credit or touch a response. A valid result still
+goes through DD's live connection check. Never wrap the ID or transfer
+an encoder pointer. Other DD consumers of sid remain outside this selector.
+
+Run C37 in both profiles. C39 injects a previous ID, a wrong TCP
+generation and a rerouted slot before each real result. Both local runs
+accepted 64 encoder results and discarded 192 injected completions.
+Require an empty owner table, no pending or reserved operations at
+shutdown and independent byte checks before and after each reset.
+Production integration still requires DD's full control, shared worker
+and runtime lifecycle. C34 retains its pinned HTTPS producer contract.

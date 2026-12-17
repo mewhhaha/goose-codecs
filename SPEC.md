@@ -1268,7 +1268,7 @@ Use the C41 environment and arguments with
 `integration/test_control_stream.py`. GOOSE_REQUIRE_RESTORED=1 requires
 this test too. Both private checkouts must contain the exact commits,
 including SQLite 2bb7bbe4db518ec5ca0e2b5360866fad23d6e736 and Linux
-5a66fd24474949f6e892d2d2bd07352cfe92c3c8. Linux L43
+1aaea971e3938ceca8de0ea846e52840716103a8. Linux L43
 audits the separate memory64 control owner and the staged DD public loop.
 Goose creates control.db and its first public version in an empty directory.
 Stock DD reopens committed versions. Goose reinitializes WAL sidecars.
@@ -1287,9 +1287,10 @@ and thirty version observations per profile.
 
 Pass `--release` before the paths for the strict additional executable
 gate. It must fail until a single native DD executable runs the same
-workload. The full entry still lacks env.dd_guest_reset after registration
-of all 22 SQL functions and both completion bindings. The staged controller
-does not exercise the full admin service, a new database or all SQL.
+workload. Linux L48 registers the native guest lifecycle alongside all
+22 SQL functions and completion counters. The staged controller provisions
+a fresh control database. Full admin, cache and shard behavior remain
+unverified.
 
 ## C44 — HTTPS B12 public gzip costs
 
@@ -1356,7 +1357,7 @@ TLS. Repeat HTTPS B12 with the new producer pin for that comparison.
 ## C45 — two Scriptw lanes on a shared executor
 
 Run C43 with `--core` before the three paths. Use the same Linux
-5a66fd2 pin for both selectors. GOOSE_REQUIRE_RESTORED=1 requires both
+1aaea97 pin for both selectors. GOOSE_REQUIRE_RESTORED=1 requires both
 and uses the existing read-only prerequisites. C41 and C44 retain
 separate pins. L47 moves native acquisition to the receiving executor.
 Require three child processes for each committed generation (two encoder
@@ -1370,3 +1371,29 @@ The supervisor never owns the generation's counter. The retired pool
 must vanish and the active pool must not retain the control or listener
 socket. This tests committed public route selection and trailers.
 Post-fork cache fills and the unified DD admin server remain unavailable.
+
+## C46 — strict native guest registration after streaming
+
+Run C43 with `--release` or `--release --core`. Reuse both private
+checkouts, the stock DD oracle and the same direct build profile.
+After the five successful negotiated-mode tests, require Linux L48's
+strict link check on the real DD entry. This uses the private native
+driver and a separate lifecycle probe. Fail closed on missing inputs,
+a failed probe, any change to the blocked ABI or an untested full ELF.
+
+At 1aaea97 the separate probe passed 32 responses with two native
+guests in both profiles. L48 rejected the actual server before emitting
+an ELF. It lacks six HTTP functions, five EVP functions and three
+encoding functions. The ordinary paired checks exercise both stream
+pools. They never establish full-server readiness.
+
+The remaining encoder API consists of dd_encoder_new(codec),
+dd_encoder_write(handle, input, length, output, capacity, finish) and
+dd_encoder_drop(handle). The staged path has typed FIFO owners and
+retains each stream on its executor. Stock DD distributes jobs to a
+shared queue and can drop a handle on the event-loop side. Before
+replacing that API, route stream parts, cancellation and finalization
+to one owner. Check buffered responses and JS stream jobs as well as
+Scriptw lanes, including jobs larger than the 64 KiB queue envelope.
+Preserve the current admission and fallback behavior. An address sent
+across processes cannot represent a live encoder.

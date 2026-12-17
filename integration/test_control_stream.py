@@ -9,7 +9,7 @@ import tempfile
 import test_live_generation as live
 from test_native_stream import build_native
 
-HOST = "5a66fd24474949f6e892d2d2bd07352cfe92c3c8"
+HOST = "1aaea971e3938ceca8de0ea846e52840716103a8"
 OWNER = "2bb7bbe4db518ec5ca0e2b5360866fad23d6e736"
 
 
@@ -59,7 +59,7 @@ def main(checkout, sqlite, oracle, release, core):
                         linux,server,control,oracle,"3" if core else "4"],cwd=source,timeout=300,check=True)
         if release:
             # Never substitute the scoped server for an upstream executable.
-            p = subprocess.run([sys.executable,linux/"integration/full_dd_owner.py",sqlite],
+            p = subprocess.run([sys.executable,linux/"integration/full_dd_native.py",sqlite],
                                cwd=linux,timeout=480)
             if p.returncode:
                 raise SystemExit(p.returncode)

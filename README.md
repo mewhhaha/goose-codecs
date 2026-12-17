@@ -191,3 +191,8 @@ route measurement is `integration/bench_gzip.py` with C41 arguments.
 [C45](SPEC.md#c45--two-scriptw-lanes-on-a-shared-executor) repeats C43
 with a single Scriptw executor and two encoder workers. Add `--core`
 before the paths.
+
+[C46](SPEC.md#c46--strict-native-guest-registration-after-streaming)
+runs the registered DD native link gate after the stream suite with
+`--release`. It fails on 14 remaining imports, including the three
+encoder functions. The scoped route suite alone cannot authorize release.

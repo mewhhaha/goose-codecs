@@ -224,6 +224,11 @@ current Goose implementations and native stock DD, with identity
 controls and per-cohort CPU ratios. Add `--compare --series` to C47.
 Use both profiles and preserve the -O0 regression in reports.
 
+[C53](SPEC.md#c53--dd-worker-cpu-attribution) adds a diagnostic run.
+After the uninstrumented C52 series, repeat that command with `--split`.
+This traces the encoding workers in a fresh disposable build. Run
+`python3 integration/test_cpu_split.py` to test the trace parser alone.
+
 ### Clean local workflow replay
 
 On Linux x86-64 with the workflow prerequisites and PyYAML available,

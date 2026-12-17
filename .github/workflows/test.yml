@@ -5,7 +5,7 @@ permissions:
 jobs:
   direct:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ vars.GOOSE_REQUIRE_RESTORED == '1' && 45 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +59,7 @@ jobs:
           GOOSE_REQUIRE_NATIVE_DD: ${{ vars.GOOSE_REQUIRE_NATIVE_DD || '0' }}
           GOOSE_REQUIRE_RESTORED: ${{ vars.GOOSE_REQUIRE_RESTORED || '0' }}
         run: |
+          .venv/bin/python3 integration/test_cpu_split.py
           for test in test_restored test_native_restored bench_native_restored profile_restored test_live_generation test_control_stream bench_gzip; do
             if .venv/bin/python integration/$test.py >restored.log 2>&1; then exit 1; fi
             grep -F "REQUIRED usage" restored.log
@@ -68,7 +69,7 @@ jobs:
           if .venv/bin/python3 integration/bench_gzip.py . . . --series >series.log 2>&1; then exit 1; fi
           grep -F -- "--series requires --compare and --native-stock" series.log
           case "$GOOSE_REQUIRE_NATIVE_DD" in
-            0) echo '::notice::C47 and C52 matched native stock comparison NOT RUN.' ;;
+            0) echo '::notice::C47, C52 and C53 matched native stock comparison NOT RUN.' ;;
             1) test "$GOOSE_REQUIRE_RESTORED" = 1
                test -f "${GOOSE_NATIVE_DD:?pinned native stock DD required}"
                git cat-file -e df9b3967f2e7cbc2e441c75cf3fb056629191ee5:src/codecs ;;
@@ -86,6 +87,7 @@ jobs:
               .venv/bin/python3 integration/test_control_stream.py --core "$@"
               if [ "$GOOSE_REQUIRE_NATIVE_DD" = 1 ]; then
                 .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD" --compare --series
+                .venv/bin/python3 integration/bench_gzip.py "$@" --native-stock "$GOOSE_NATIVE_DD" --compare --series --split
               else
                 .venv/bin/python3 integration/bench_gzip.py "$@"
               fi

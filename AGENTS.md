@@ -18,8 +18,9 @@ design. Include fixtures, reference implementations and a measurable exit test.
   bottleneck into the next change and preserve the bounded encoder owner.
   Use C52 for deployment-profile decisions. Rebuild both restored servers
   and repeat five balanced cohorts before attributing small CPU differences.
-  Keep -O0 evidence and identity controls visible. Next isolate encoder
-  process costs from queue and guest costs under the same traffic. Preserve
+  Keep -O0 evidence and identity controls visible. Use C53 to separate
+  encoder work from queue, scheduler and guest costs under the same traffic.
+  Recheck proposals in the uninstrumented C52 cohorts before shipping. Preserve
   wire and memory bounds before considering changes to match selection.
   Keep the paired B12 native stock benchmark on identical backups. Separate process CPU from request latency and report throughput alongside wire checks.
   Test bounded delivery and cancellation across the pinned Scriptw worker boundary.

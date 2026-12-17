@@ -1726,3 +1726,53 @@ counts and zero cancellations. The second run in each profile enforced
 the emission counts in the harness. The first run's counts were checked
 from the recorded server stats. Both profiles passed the unpaired and
 missing-required-input checks locally.
+
+## C53 — DD worker CPU attribution
+
+Repeat C52 with `--split` in both profiles, retaining the separate
+uninstrumented series for latency and throughput decisions. Use the
+same digest-checked native stock server, staged restored DD loop,
+backup, byte oracle and balanced traffic. Only the two restored builds
+receive probes. They use the same audited direct AOT path with a
+process clock syscall in the archived Linux adapter. The wire, queue
+credit and worker protocol stay unchanged. This measures the public
+loop after restore, excluding persistent startup, TLS and deployment.
+
+* Sample the supervisor and four stable children by Linux process
+  CPU clock around each batch. Identify both encoding workers by
+  PID from their binary traces. Guest CPU covers the other two.
+  Supervisor CPU includes request scheduling and socket work.
+* Require eight 32768-byte writes and a finish per gzip response,
+  no encoder calls on identity and no unparsed records. Count all
+  warmups too. Reject unexpected senders, incomplete data, negative
+  times and totals outside enclosing CPU samples. Run the parser
+  tests in both default jobs. Paired required mode also runs C52 and
+  C53 and fails without the inputs.
+* Setup includes new or validate. Write includes push and flush or
+  finish, including final drop. Use the C44 timers on private copies
+  with the same CPU clock, excluding nested block work from matching.
+  The remaining encoder process CPU includes queues, fragment
+  handling, framing and trace overhead. It cannot distinguish queue
+  service from copies or measure time asleep.
+* Take independent component medians of 120 batches per concurrency
+  after dividing by requests in each batch. Columns need not add.
+  Diagnostic numbers include clock overhead and local contention.
+
+Observed CPU ms per request on 34e1326 with the C53 probes follow.
+
+| Profile | Clients | Setup | Write | Other encoder CPU | Guest | Supervisor | Match + tokens | Block | Fill | CRC | Other write |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| -O0 | 1 | .350 | 9.484 | .615 | 1.413 | 1.143 | 5.965 | 1.141 | 1.906 | .444 | .045 |
+| -O0 | 2 | .342 | 9.722 | .552 | 1.332 | .892 | 6.162 | 1.118 | 1.906 | .462 | .044 |
+| -O2 | 1 | .423 | 9.510 | .639 | 1.486 | .987 | 5.795 | 1.074 | 2.064 | .472 | .040 |
+| -O2 | 2 | .408 | 9.435 | .620 | 1.441 | .873 | 5.803 | 1.056 | 2.023 | .448 | .039 |
+
+Each restored process served 782 requests with 780 streams, 6240
+emissions and zero cancellations. Identity median encoder CPU was
+zero. Cold current and prior builds took 12.721 and 10.555 seconds
+at -O0 and 30.950 and 31.187 at -O2. Prior df9b396 writes took
+9.242 and 9.482 ms at -O0 and 9.989 and 9.367 ms at -O2. The -O0
+regression remains visible. Packing the first byte into each match
+link won only 30 of 65 standalone -O2 match pairs on each of two
+builds. Drop that representation. Test amortizing hash-chain
+maintenance across window slides before changing search policy.

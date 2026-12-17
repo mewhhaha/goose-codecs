@@ -17,6 +17,7 @@ from test_restored import snapshots
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tests"))
 import profile_gzip
+import cpu_split
 
 ROUNDS = 20
 NATIVE = "66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619"
@@ -54,12 +55,12 @@ def reference(work, native, snapshot):
         yield [("stock", port, pid)]
 
 
-def measure(ev, ports, cohorts, rounds):
+def measure(ev, ports, cohorts, rounds, splits):
     children = {name: workers(pid) for name, _, pid in ports}
     assert all(len(pids) == (0 if name == "stock" else 4) for name,pids in children.items())
 
     def cpu(name, pid):
-        return sum(time.clock_gettime_ns((~p << 3) | 2) for p in [pid, *children[name]])
+        return {p: time.clock_gettime_ns((~p << 3) | 2) for p in [pid, *children[name]]}
 
     def sample(port, mode, wire):
         start = time.perf_counter_ns()
@@ -94,7 +95,10 @@ def measure(ev, ports, cohorts, rounds):
                             start = time.perf_counter_ns()
                             pending = [pool.submit(sample, port, mode, expected[name]) for _ in range(clients)]
                             times, ends = zip(*(future.result() for future in pending))
-                            used = (cpu(name, pid)-begin)/clients/1e6
+                            delta = {p: ns-begin[p] for p,ns in cpu(name,pid).items()}
+                            used = sum(delta.values())/clients/1e6
+                            if name in splits:
+                                splits[name].record(mode,clients,pid,delta,i>=2)
                             if i >= 2:
                                 costs[name].append(used)
                                 elapsed[name].extend(times)
@@ -126,7 +130,7 @@ def measure(ev, ports, cohorts, rounds):
             print("paired", mode, clients, "CPU current/prior", *(round(x,4) for x in ratios))
 
 
-def build_prior(work, sqlite):
+def build_prior(work, sqlite, instrument):
     # Use the same staged Linux revision and DD queue adapter. Switch only
     # the codec source link in the disposable tree, before the traced build.
     from guest_stream import select_server
@@ -138,21 +142,27 @@ def build_prior(work, sqlite):
         assert link.is_symlink() and link.resolve() == profile_gzip.ROOT/"src/codecs"
         link.unlink()
         link.symlink_to(previous)
+        instrument(entry)
         return entry
     build = work/"prior"
     build.mkdir()
     return native_audit.compile_and_audit(build, event=True, event_stage=select)
 
 
-def main(linux, sqlite, stock, native=None, *, compare=False, series=False):
+def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False):
     if native is not None and sha256(native.read_bytes()).hexdigest() != NATIVE:
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        ev, elf, _ = build_native(work, linux, instrument=lambda _: None, sqlite=sqlite, revision=LINUX, routed=True)
+        instrument = cpu_split.instrument if split else lambda _: None
+        def first(entry):
+            if split:
+                cpu_split.stage(work/"linux")
+            instrument(entry)
+        ev, elf, _ = build_native(work, linux, instrument=first, sqlite=sqlite, revision=LINUX, routed=True)
         binaries = {"restored": elf}
         if compare:
-            binaries[profile_gzip.BASE[:7]] = build_prior(work, sqlite)
+            binaries[profile_gzip.BASE[:7]] = build_prior(work, sqlite, instrument)
         else:
             print("::notice::Prior DD revision NOT RUN. Use --compare with git history.")
         snapshots(ev, work/"native/fixture/server", stock, work)
@@ -164,15 +174,22 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False):
         results = []
         with reference(work, native, path/"control.db") as other, ExitStack() as stack:
             ports = []
+            splits = {}
             for name, binary in binaries.items():
                 directory = work/("run-"+name)
                 shutil.copytree(path, directory)
                 leaders = []
+                stderr = None
+                if split:
+                    stderr = stack.enter_context(tempfile.TemporaryFile())
+                    splits[name] = cpu_split.Split(stderr)
                 port, stats = stack.enter_context(ev.server(
-                    binary, b"", count, DEADLINE, cwd=directory, leaders=leaders))
+                    binary, b"", count, DEADLINE, cwd=directory, leaders=leaders, stderr=stderr))
                 ports.append((name, port, leaders[0]))
                 results.append(stats)
-            measure(ev, ports + other, cohorts, rounds)
+            measure(ev, ports + other, cohorts, rounds, splits)
+            for name, split_run in splits.items():
+                split_run.report(name)
             # Keep every worker alive through its last CPU sample.
             for _, port, _ in ports:
                 assert ev.read(port, "ok") == b"first-version"
@@ -185,6 +202,9 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    split = "--split" in args
+    if split:
+        args.remove("--split")
     compare = "--compare" in args
     if compare:
         args.remove("--compare")
@@ -194,6 +214,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare] [--series]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare] [--series] [--split]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
-         compare=compare, series=series)
+         compare=compare, series=series, split=split)

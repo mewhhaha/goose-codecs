@@ -215,3 +215,39 @@ results. The full Linux link still needs HTTP and WebCrypto providers.
 [C50](SPEC.md#c50--saturated-owner-memory) checks fragment reuse,
 per-process resident high-water marks and stock gzip decoding after
 384 cancelled streams across the two workers.
+
+### Clean local workflow replay
+
+On Linux x86-64 with the workflow prerequisites and PyYAML available,
+execute the direct job's shell steps from a clean archive of a reviewed
+commit. Run from the repository root. Each profile gets its own build
+directory. This uses preinstalled system tools and no GitHub Actions.
+Private integrations remain visibly off in this default replay. Run the
+paired commands in SPEC.md separately with authorized checkouts.
+
+```sh
+set -eo pipefail
+for opt in -O0 -O2; do
+  out=$(mktemp -d)
+  git archive HEAD | tar -C "$out" -xf -
+  (
+    cd "$out"
+    export GOOSE_OPT="$opt" GOOSEW_DAEMON=0
+    python3 - <<'PY'
+import os, subprocess, yaml
+with open(".github/workflows/test.yml") as f:
+    steps = yaml.safe_load(f)["jobs"]["direct"]["steps"]
+for step in steps:
+    script = step.get("run", "")
+    if not script or script.startswith("sudo apt"):
+        continue
+    env = dict(os.environ, **dict.fromkeys(step.get("env", {}), "0"))
+    subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, check=True)
+PY
+  )
+done
+```
+
+The local replay may reuse hash-verified tool archives from build/
+and a preinstalled environment matching the workflow dependencies.
+A successful replay does not verify hosted scheduling or private jobs.

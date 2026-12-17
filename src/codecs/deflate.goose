@@ -351,14 +351,19 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
         let c = key >> 16;
         let hash = df_hash3(key);
         let head = w.head[hash];
+        // Greedy levels always probe at least four links. Compute the
+        // inclusive oldest position once, including after window slides.
+        let limit = max(0, pos - dist);
         var cur = head as i64;
-        var left = depth;
-        // A different first byte cannot yield a three-byte match.
-        while cur >= 0 && pos - cur <= dist && left > 0 && w.window[cur] != c {
-            cur = w.prev[cur & (DF_WSIZE - 1)] as i64;
-            left--;
+        if cur >= limit {
+            var left = depth;
+            while w.window[cur] != c {
+                left--;
+                cur = w.prev[cur & (DF_WSIZE - 1)] as i64;
+                if cur < limit || left == 0 { break; }
+            }
+            if cur >= limit && left > 0 { break; }
         }
-        if cur >= 0 && pos - cur <= dist && left > 0 { break; }
         w.prev[pos & (DF_WSIZE - 1)] = head;
         w.head[hash] = pos as! i32;
         w.tokens[token] = c;

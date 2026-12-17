@@ -80,6 +80,44 @@ class StreamTest(unittest.TestCase):
             if op in (b"F", b"E"):
                 self.assertEqual(decoded, expected)
 
+        return replies
+
+    def test_greedy_chain_and_window(self):
+        # Build distinct three-byte keys in bucket zero by inverting the
+        # multiplicative hash. Exercise both sides of each probe budget.
+        inverse = pow(2654435761, -1, 1 << 32)
+        bucket = {}
+        for low in range(1 << 17):
+            key = (low * inverse) % (1 << 32)
+            if key < 1 << 24:
+                bucket[key >> 16] = key.to_bytes(3, "big")
+            if len(bucket) == 34:
+                break
+        self.assertEqual(len(bucket), 34)
+        marker, *chain = bucket.values()
+        anchor = marker + b"repeated anchor" * 7
+        ops = []
+        for depth in (4, 8, 32):
+            for links in (depth - 1, depth, depth + 1):
+                collisions = b"|".join(chain[:links])
+                ops.extend([(b"P", anchor + collisions), (b"P", anchor), (b"F", b"")])
+        noise = random.Random(491).randbytes(32507)
+        for distance in (32505, 32506, 32507):
+            data = anchor + noise[len(anchor):distance] + anchor
+            for i in range(0, len(data), 4093):
+                ops.append((b"P", data[i:i+4093]))
+            ops.append((b"F", b""))
+        ops.append((b"E", b""))
+        # df9b396 output includes segment lengths. A shifted flush is observable.
+        for level, reference in enumerate((
+            "cd527b34899d4c6c43dcf30c008cd1771f2045386d07c6cc9e02dc873b9985f9",
+            "7005b45b8515b916eca77a2e39cad1b295a0f1a6b34b6ccfd281b8ad00e1926e",
+            "f507a3e550487e3bdcf8c9aea0f5dac6f2ef22f76c30fdd4acca2b8542bb5862",
+        ), start=1):
+            replies = self.verify(GZIP, level, ops)
+            frames = b"".join(struct.pack("<I", len(b)) + b for _, b in replies)
+            self.assertEqual(hashlib.sha256(frames).hexdigest(), reference)
+
     def test_standard_check_values(self):
         data = b"123456789"
         for kind in MODES.values():

@@ -13,6 +13,9 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Verify direct decoding alongside stock checks on DD and Pen output.
   Measure DD throughput and wire size before changing compression strategy.
   Profile the unchanged HTTPS B12 public gzip workload. Preserve incremental output and bounded history while reducing the measured CPU cost.
+  Protect the greedy probe budget, backward distance and exact segment lengths.
+  Compare matcher and full DD costs separately against C50. Carry the measured
+  bottleneck into the next change and preserve the bounded encoder owner.
   Keep the paired B12 native stock benchmark on identical backups. Separate process CPU from request latency and report throughput alongside wire checks.
   Test bounded delivery and cancellation across the pinned Scriptw worker boundary.
   Exercise actual suspended guests, incremental wire visibility and lane-owned encoder state through the DD public poll loop.

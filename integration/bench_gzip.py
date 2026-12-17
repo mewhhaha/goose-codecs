@@ -1,6 +1,6 @@
 """C44/C47. Matched B12 public traffic on restored and native stock DD."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from hashlib import sha256
 import math
 from pathlib import Path
@@ -56,7 +56,7 @@ def reference(work, native, snapshot):
 
 def measure(ev, ports):
     children = {name: workers(pid) for name, _, pid in ports}
-    assert len(children["restored"]) == 4 and not children.get("stock")
+    assert all(len(pids) == (0 if name == "stock" else 4) for name,pids in children.items())
 
     def cpu(name, pid):
         return sum(time.clock_gettime_ns((~p << 3) | 2) for p in [pid, *children[name]])
@@ -85,7 +85,9 @@ def measure(ev, ports):
                 elapsed = {name: [] for name in expected}
                 batch_ns = {name: 0 for name in expected}
                 for i in range(ROUNDS+2):
-                    for name, port, pid in ports[::-1 if i % 2 else 1]:
+                    # Balance position across all servers, including the middle.
+                    offset = i % len(ports)
+                    for name, port, pid in ports[offset:] + ports[:offset]:
                         begin = cpu(name, pid)
                         start = time.perf_counter_ns()
                         pending = [pool.submit(sample, port, mode, expected[name]) for _ in range(clients)]
@@ -105,26 +107,63 @@ def measure(ev, ports):
                           "wire", len(expected[name]), sha256(expected[name]).hexdigest(), flush=True)
 
 
-def main(linux, sqlite, stock, native=None):
+def build_prior(work, sqlite):
+    # Use the same staged Linux revision and DD queue adapter. Switch only
+    # the codec source link in the disposable tree, before the traced build.
+    from guest_stream import select_server
+    import native_audit
+    previous = profile_gzip.baseline(work)
+    def select(ev, src):
+        entry = select_server(ev, src, native=True, sqlite=sqlite, routed=True)
+        link = src/"codecs"
+        assert link.is_symlink() and link.resolve() == profile_gzip.ROOT/"src/codecs"
+        link.unlink()
+        link.symlink_to(previous)
+        return entry
+    build = work/"prior"
+    build.mkdir()
+    return native_audit.compile_and_audit(build, event=True, event_stage=select)
+
+
+def main(linux, sqlite, stock, native=None, *, compare=False):
     if native is not None and sha256(native.read_bytes()).hexdigest() != NATIVE:
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         ev, elf, _ = build_native(work, linux, instrument=lambda _: None, sqlite=sqlite, revision=LINUX, routed=True)
+        binaries = {"restored": elf}
+        if compare:
+            binaries[profile_gzip.BASE[:7]] = build_prior(work, sqlite)
+        else:
+            print("::notice::Prior DD revision NOT RUN. Use --compare with git history.")
         snapshots(ev, work/"native/fixture/server", stock, work)
         path = work/"first-version"
-        leaders = []
         count = (ROUNDS+2)*6 + 2
-        with reference(work, native, path/"control.db") as other:
-            with ev.server(elf, b"", count, DEADLINE, cwd=path, leaders=leaders) as (port, stats):
-                measure(ev, [("restored",port,leaders[0]), *other])
-                # Keep restored CPU clocks alive until all samples have finished.
+        results = []
+        with reference(work, native, path/"control.db") as other, ExitStack() as stack:
+            ports = []
+            for name, binary in binaries.items():
+                directory = work/("run-"+name)
+                shutil.copytree(path, directory)
+                leaders = []
+                port, stats = stack.enter_context(ev.server(
+                    binary, b"", count, DEADLINE, cwd=directory, leaders=leaders))
+                ports.append((name, port, leaders[0]))
+                results.append(stats)
+            measure(ev, ports + other)
+            # Keep every worker alive through its last CPU sample.
+            for _, port, _ in ports:
                 assert ev.read(port, "ok") == b"first-version"
+        for stats in results:
             assert stats[0].parallel >= 2 and not stats[0].cancelled
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    compare = "--compare" in args
+    if compare:
+        args.remove("--compare")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server]")
-    main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None)
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare]")
+    main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
+         compare=compare)

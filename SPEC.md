@@ -1574,3 +1574,73 @@ Local x86-64 high-water readings stayed constant at all three barriers.
 In KiB the parent and workers measured 16,360 / 15,556 / 15,552 for
 -O0 and 16,484 / 16,076 / 16,032 for -O2. Shared pages may count in
 multiple processes. The test covers gzip at this job size only.
+
+## C51 — preserve greedy match selection while reducing probe cost
+
+The greedy literal scanner computes the earliest legal history position
+once per input byte. Test the head before loading history and check each
+successor against that bound and the remaining chain budget. Keep the
+depths 4, 8 and 32 at levels 1–3, unchanged window and token capacities,
+and identical hash insertions. No extra table or packet capacity is needed.
+
+* `tests/test_stream.py` constructs collisions by inverting the 32-bit
+  multiplicative hash, with distinct first bytes. Exercise the probe
+  limits and distances 32505, 32506 and 32507 across a window slide.
+  Require stock inflate at each flush and finish and the prior SHA-256
+  of all little-endian length-prefixed output segments per level.
+* Keep C44's stock wire, segment boundaries and timing decomposition.
+  Keep C50's 16 saturated streams over 24 rounds, cancellation, owner
+  reuse and 80-page ceiling. Both profiles passed. The largest observed
+  post-warmup VmHWM increase was 24 KiB.
+* Run the regular checks without history in the default workflow.
+  To reproduce the historical comparison, supply a checkout containing
+  df9b3967f2e7cbc2e441c75cf3fb056629191ee5. Run the following from
+  the test virtual environment and repeat for both optimization levels.
+  Use available CPU IDs on the test host.
+
+```sh
+export GOOSEW_DAEMON=0 GOOSE_OPT=-O2
+taskset -c 0 python3 tests/profile_gzip.py --compare
+taskset -c 0-3 python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite \
+  /path/to/stock/dd_server --native-stock /path/to/native/out/dd_server --compare
+```
+
+The first command interleaves two audited native builds in seeded order,
+discards five warmups per build and compares 65 pairs. Require exactly
+17 segment lengths and 262284 bytes per run. Local medians in ms follow.
+
+| Profile | Prior match + tokens | Current | Lower time in pairs | Prior total | Current total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| -O0 | 4.504 | 4.146 | 43/65 | 5.926 | 5.800 |
+| -O2 | 4.309 | 3.843 | 55/65 | 5.502 | 4.876 |
+
+The second command rotates the server sampled first. Compile the same
+audited C49 restored DD selector twice, changing only the codec sources.
+Give both and the C47 stock reference separate copies of one backup.
+Require identical restored response bytes, stock agreement apart from
+gzip OS, successful independent decoding, unchanged child PIDs, no
+cancelled requests and full joins. Timings are evidence, never a CI gate.
+
+One local run during other test activity, using four allowed CPUs, gave
+the following gzip numbers. Each cell lists prior / current / stock.
+CPU is median process ms per request, including the restored workers.
+
+| Profile | Clients | CPU ms | Wall p95 ms | Requests/s |
+| --- | ---: | ---: | ---: | ---: |
+| -O0 | 1 | 12.383 / 17.163 / 8.410 | 16.726 / 22.040 / 9.759 | 73.5 / 57.5 / 111.3 |
+| -O0 | 2 | 12.495 / 13.688 / 8.153 | 30.873 / 24.646 / 16.321 | 99.7 / 104.3 / 155.3 |
+| -O2 | 1 | 11.409 / 11.072 / 8.698 | 15.662 / 18.576 / 13.907 | 78.3 / 74.1 / 98.4 |
+| -O2 | 2 | 12.361 / 11.758 / 8.776 | 25.537 / 17.356 / 13.361 | 117.8 / 127.8 / 169.0 |
+
+Only the isolated matcher showed a consistent improvement here. Even
+the uncompressed -O0 one-client control shifted from 1.454 to 1.669 ms.
+The full path remains slower than stock. Recheck the edit-profile
+slowdown and single-client tail on idle hardware before attributing
+them to a codec or claiming a service speedup.
+
+A diagnostic -O0 replay with all servers and clients sharing one CPU
+(`taskset -c 4`) also showed higher CPU. For one client, prior/current
+medians were 12.037/12.903 ms. For two they were 10.919/11.177 ms.
+Both runs drained 134 requests per restored server, including 1056
+emissions and zero cancellations. This control serializes execution
+and does not measure parallel throughput.

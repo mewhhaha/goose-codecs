@@ -1,5 +1,8 @@
 """C44. HTTPS B12 bytes and disjoint elapsed times on the direct backend."""
+import argparse
 from hashlib import sha256
+import io
+import tarfile
 from pathlib import Path
 import random
 import shutil
@@ -99,9 +102,23 @@ fn main() {
 """
 
 
-def profile(work):
+BASE = "df9b3967f2e7cbc2e441c75cf3fb056629191ee5"
+
+
+def baseline(work):
+    archive = subprocess.check_output(["git", "archive", BASE+":src", "codecs"], cwd=ROOT)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(work, filter="data")
+    return work/"codecs"
+
+
+def build_profile(work, previous):
+    work.mkdir()
     src = work/"codecs"
-    shutil.copytree(ROOT/"src/codecs", src)
+    if previous:
+        baseline(work)
+    else:
+        shutil.copytree(ROOT/"src/codecs", src)
     df = src/"deflate.goose"
     crc = src/"support.goose"
     for file in df, crc:
@@ -113,23 +130,46 @@ def profile(work):
     driver = work/"profile_gzip.goose"
     driver.write_text(DRIVER)
     subprocess.run([sys.executable, ROOT/"tests/audit.py", "frames", driver], check=True)
+    executable = work/"run"
+    shutil.copy2(ROOT/"build/profile_gzip.elf", executable)
+    return executable
+
+
+def profile(work, compare):
+    runners = {}
+    if compare:
+        runners[BASE[:7]] = build_profile(work/"prior", True)
+    else:
+        print("::notice::Prior revision timings NOT RUN. Use --compare with git history.")
+    runners["current"] = build_profile(work/"current", False)
     sizes, wire = verify(), expected()
-    samples = []
+    samples = {name: [] for name in runners}
     header = struct.Struct("<17I5Q")
-    for _ in range(16):
-        data = subprocess.check_output([ROOT/"build/profile_gzip.elf"], input=BLOCK, timeout=10)
-        assert data[header.size:] == wire
-        fields = header.unpack_from(data)
-        assert list(fields[:17]) == sizes
-        times = fields[17:]
-        assert min(times) > 0 and times[0] >= sum(times[1:])
-        samples.append(times)
-    print("median ms (15 trials after warmup) total match+tokens block fill crc",
-          *(round(median(col)/1e6, 3) for col in zip(*samples[1:])))
+    warm, trials = (5, 65) if compare else (1, 15)
+    for i in range(warm + trials):
+        order = list(runners)
+        random.Random(i).shuffle(order)
+        for name in order:
+            data = subprocess.check_output([runners[name]], input=BLOCK, timeout=10)
+            assert data[header.size:] == wire
+            fields = header.unpack_from(data)
+            assert list(fields[:17]) == sizes
+            times = fields[17:]
+            assert min(times) > 0 and times[0] >= sum(times[1:])
+            if i >= warm:
+                samples[name].append(times)
+    for name, timings in samples.items():
+        print(name, f"median ms ({trials} trials after warmup) total match+tokens block fill crc",
+              *(round(median(col)/1e6, 3) for col in zip(*timings)))
+    if compare:
+        wins = sum(a[1] < b[1] for a, b in zip(samples["current"], samples[BASE[:7]], strict=True))
+        print("lower match+token time", wins, "of", trials)
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("assertions required")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--compare", action="store_true", help="require local git history at "+BASE)
     with tempfile.TemporaryDirectory() as tmp:
-        profile(Path(tmp))
+        profile(Path(tmp), parser.parse_args().compare)

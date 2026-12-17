@@ -1,8 +1,102 @@
 # goose-codecs
 
-See [the format contract, CI gates and benchmarks](SPEC.md).
-Streaming Goose encoders and decoders for gzip, raw DEFLATE, zlib, Brotli and Zstandard. No C codec,
-FFI handles or native compression library is needed by the program.
+This library lets Goose programs compress and decode streams without
+linking a C codec. It supports gzip, raw DEFLATE, zlib, Brotli and
+Zstandard. The goal is to replace native compression in consumers such
+as DD's HTTP responses and Pen's web exporter while preserving flush
+boundaries, format interoperability and explicit decode limits.
+
+The required path is **goosew → direct memory64 Wasm → wtime-aot →
+Linux x86-64 ELF**. The DD adapter and Pen exporter component are staged
+tests. Consumer defaults are unchanged. See the [format contract](SPEC.md)
+and [readiness matrix](READINESS.md) for window limits, unsupported inputs
+and open release checks.
+
+## Benchmarks
+
+### Streaming gzip against native stock DD
+
+**With two clients the release build served 149.71 requests/s versus
+162.99 for stock DD.** The fast build trailed stock by 23.1% and the
+release build by 8.1%. Both had higher p95 latency.
+
+The [C58 series](SPEC.md#c58--source-package-and-observed-dd-capacity)
+compared a restored DD public route with native stock DD on two logical
+CPUs. Both served the same guest and response over loopback. Eight flushes
+turned 262,144 source bytes into 262,284 gzip bytes on both paths. The
+gzip OS header byte differed. Stock decoding recovered the same body.
+
+![Streaming gzip requests per second for Goose and stock DD. Stock led with one and two clients in both profiles. At two clients Goose reached 118.99 at O0 and 149.71 at O2.](docs/benchmarks/dd-gzip.svg)
+
+| Goose build | Clients | Goose req/s | Stock req/s | Goose p95 (ms) | Stock p95 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Fast `-O0` | 1 | 75.22 | 101.60 | 16.136 | 11.788 |
+| Fast `-O0` | 2 | 118.99 | 154.78 | 21.090 | 16.050 |
+| Release `-O2` | 1 | 91.59 | 95.53 | 12.448 | 10.587 |
+| Release `-O2` | 2 | 149.71 | 162.99 | 16.333 | 13.870 |
+
+For the **uncompressed control**, two clients reached 613.74 versus
+617.36 requests/s in fast and 522.12 versus 495.19 in release, Goose
+first. Rates include guest execution, queues and HTTP delivery. They
+exclude TLS, deployment and restart. The five cohorts pooled 120 requests
+per server with one client and 240 with two. The shared machine used a
+different CPU pair per profile and measured stock alongside each.
+
+### Encoded size against stock Node.js codecs
+
+This separate test encodes the **109,657-byte DD JavaScript runtime**
+as one file without intermediate flushes. Both Goose builds produced the
+same lengths. On this file Goose Brotli and Zstandard produced smaller
+outputs than Node.js, while the three DEFLATE formats produced larger
+ones. File size alone says nothing about encoder speed.
+
+![Encoded bytes for the same JavaScript file. Goose Brotli used 27,879 bytes versus 29,412 for Node.js. Goose Zstandard used 29,691 versus 31,197. Each DEFLATE format used 454 more bytes.](docs/benchmarks/dd-js-size.svg)
+
+| Format | Goose bytes, both builds | Node.js bytes | Stock setting |
+|---|---:|---:|---|
+| gzip | 31,665 | 31,211 | zlib level 2 |
+| Raw DEFLATE | 31,647 | 31,193 | zlib level 2 |
+| zlib | 31,653 | 31,199 | zlib level 2 |
+| Brotli | 27,879 | 29,412 | Quality 3, window 20 |
+| Zstandard | 29,691 | 31,197 | Level 2 |
+
+Node.js 24.22.3 supplied zlib 1.3.2.1-motley-285e94b, Brotli 1.2.1
+and Zstandard 1.5.7. Encoder windows and strategies differ. The
+[reference harness](tests/reference.mjs) decodes every result and
+compares it with the original. Byte counts are the reported `dd-js`
+ratios multiplied by 109,657 and rounded to the nearest byte.
+
+### Reproducing both comparisons
+
+Use goose-codecs `2894f2c72a4cfa308bc0f8eebbe0abb3c47b08f6` and DD
+`ca6dff2f2a5a09cafd2ce8e27f53ab5fccdcbeae`. For HTTP, use the
+[stock build and digest](SPEC.md#c47--matched-public-gzip-and-identity-against-native-stock-dd)
+and [balanced series](SPEC.md#c52--balanced-dd-gzip-series) with
+[bench_gzip.py](integration/bench_gzip.py). Provide both stock executables,
+the private Linux and SQLite histories and this repository's full history.
+The restored route uses Linux `5e710baf615d9a952e5b0ee79dc5b69b424b8e49`
+and SQLite `dbe93e56f897e47c2c8084ce982a833032fb070b`.
+
+```sh
+for opt in -O0 -O2; do
+  cpus=0,1
+  if [ "$opt" = -O2 ]; then cpus=2,3; fi
+  GOOSEW_DAEMON=0 GOOSE_OPT="$opt" taskset -c "$cpus" python3 integration/bench_gzip.py \
+    ../goose-linux ../goose-sqlite /path/to/stock/dd_server \
+    --native-stock /path/to/native/out/dd_server --compare --series || exit 1
+done
+```
+
+For the file measurement, run with Node.js 24.22.3 on the path. The
+charts and benchmark scripts live in the repository. The private source
+package includes the tables in this README.
+
+```sh
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT="$opt" ./build.sh encode frames decode || exit 1
+  node tests/reference.mjs || exit 1
+done
+```
 
 ## Build and run
 

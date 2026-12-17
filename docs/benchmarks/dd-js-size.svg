@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="547" viewBox="0 0 960 547" role="img" aria-labelledby="title description">
+<title id="title">DD web runtime · Encoded size</title>
+<desc id="description">Single file with no intermediate flushes. gzip Goose 31,665 bytes, Node.js 31,211 bytes. Raw DEFLATE Goose 31,647 bytes, Node.js 31,193 bytes. zlib Goose 31,653 bytes, Node.js 31,199 bytes. Brotli Goose 27,879 bytes, Node.js 29,412 bytes. Zstandard Goose 29,691 bytes, Node.js 31,197 bytes.</desc>
+<rect width="960" height="547" rx="16" fill="#0b1830"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f4f8ff">
+<text x="27" y="38" text-anchor="start" font-weight="700" font-size="25" fill="#f4f8ff">DD web runtime · Encoded size</text>
+<text x="28" y="66" text-anchor="start" font-weight="400" font-size="17" fill="#d1e0f6">109,657 bytes of JavaScript   /   Both Goose profiles   /   Smaller is better</text>
+<text x="931" y="39" text-anchor="end" font-weight="700" font-size="17" fill="#a3ff6c">Output bytes</text>
+<path d="M295.0 86 V507" stroke="#8da5c4" stroke-width="1"/>
+<text x="295.0" y="531" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">0</text>
+<path d="M427.75 86 V507" stroke="#334964" stroke-width="1"/>
+<text x="427.75" y="531" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">9,000</text>
+<path d="M560.5 86 V507" stroke="#334964" stroke-width="1"/>
+<text x="560.5" y="531" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">18,000</text>
+<path d="M693.25 86 V507" stroke="#334964" stroke-width="1"/>
+<text x="693.25" y="531" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">27,000</text>
+<path d="M826.0 86 V507" stroke="#334964" stroke-width="1"/>
+<text x="826.0" y="531" text-anchor="middle" font-weight="400" font-size="15" fill="#c0d0e7">36,000</text>
+<text x="27" y="129" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">gzip</text>
+<text x="278" y="113" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
+<rect x="295" y="93" width="467.059" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="112" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,665</text>
+<text x="278" y="145" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
+<rect x="295" y="125" width="460.362" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="144" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,211</text>
+<path d="M27 164 H934" stroke="#30455f"/>
+<text x="27" y="212" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">Raw DEFLATE</text>
+<text x="278" y="196" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
+<rect x="295" y="176" width="466.793" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="195" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,647</text>
+<text x="278" y="228" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
+<rect x="295" y="208" width="460.097" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="227" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,193</text>
+<path d="M27 247 H934" stroke="#30455f"/>
+<text x="27" y="295" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">zlib</text>
+<text x="278" y="279" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
+<rect x="295" y="259" width="466.882" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="278" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,653</text>
+<text x="278" y="311" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
+<rect x="295" y="291" width="460.185" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="310" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,199</text>
+<path d="M27 330 H934" stroke="#30455f"/>
+<text x="27" y="378" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">Brotli</text>
+<text x="278" y="362" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
+<rect x="295" y="342" width="411.215" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="361" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">27,879</text>
+<text x="278" y="394" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
+<rect x="295" y="374" width="433.827" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="393" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">29,412</text>
+<path d="M27 413 H934" stroke="#30455f"/>
+<text x="27" y="461" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">Zstandard</text>
+<text x="278" y="445" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
+<rect x="295" y="425" width="437.942" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="444" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">29,691</text>
+<text x="278" y="477" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
+<rect x="295" y="457" width="460.156" height="24" rx="4" fill="#ffad45"/>
+<text x="932" y="476" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,197</text>
+</g>
+</svg>

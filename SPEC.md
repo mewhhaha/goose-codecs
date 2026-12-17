@@ -10,7 +10,7 @@ particular stock encoder is unnecessary.
 | C1 | [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) raw DEFLATE, levels -2 through 9, stored/fixed/dynamic blocks, 32 KiB history, sync flush and a final block | `test_streams` and `test_block_boundaries` decode every level and check each flushed prefix and precise EOF. |
 | C2 | [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) zlib framing for HTTP deflate. CM=8, CINFO=7, FDICT clear, FCHECK and big-endian Adler-32. | C1 plus `test_standard_check_values` using 123456789. |
 | C3 | [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) one gzip member, MTIME=0, no optional fields, OS=255, little-endian CRC32 and ISIZE modulo 2^32. | C1 plus `test_standard_check_values`. Inputs over 4 GiB remain unverified. |
-| C4 | [RFC 7932](https://www.rfc-editor.org/rfc/rfc7932) Brotli with WBITS=16, compressed and stored blocks, byte-aligned metadata flush and an empty final block. | `test_streams`, `test_cli` and `test_block_boundaries` use the independent Brotli decoder. No dictionary or quality control. |
+| C4 | [RFC 7932](https://www.rfc-editor.org/rfc/rfc7932) Brotli with WBITS=16, compressed and stored blocks, metadata padding only on unaligned flush and an empty final block. | `test_streams`, `test_cli` and `test_block_boundaries` use the independent Brotli decoder. No dictionary or quality control. |
 | C5 | [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878) Zstandard | `test_zstd_frame` checks the empty frame, header, raw, compressed and RLE blocks, references across flushes and checksum rejection. C6–C8 apply. |
 | C6 | Each push consumes the complete input. No output overwrite, no retained input slices. Flush exposes all prior input before EOF. Finish is idempotent. Reject invalid configurations and operations after finish. | `frames.goose` checks the prefix sentinel. `test_empty_and_closed`, `test_invalid_configuration`, `live.py` and `test_streams` check errors and boundaries. |
 | C7 | Bounded streaming state under sustained load | `live.py` sends 512 alternating 64 KiB repeated and deterministic random records per format. Decode each before sending the next. Require Linux process peak RSS below 24 MiB for this fixture. Caller-owned output can grow without bound if never drained. |
@@ -778,3 +778,29 @@ Across the five modes staged throughput was 0.65–0.68 MiB/s and stock
 was 1.53–1.60 MiB/s. Both candidate profiles completed 100 requests,
 including 90 overlapping requests, with zero cancellations. Keep both
 profiles until instruction-level profiling explains this inversion.
+
+### C31. Byte-aligned Brotli flush
+
+C30 exposed two extra bytes on the 17-byte application timer response.
+RFC 7932 permits consecutive complete byte-aligned meta-blocks. The
+encoder can already release all their bytes, so omit empty metadata at
+that boundary. Preserve metadata padding whenever bits remain pending
+and keep the explicit final block. A repeated flush may produce no bytes.
+The HTTP caller must continue to distinguish this from finish.
+
+Run tests/test_stream.py including test_brotli_aligned_flush, tests/live.py,
+the DD and Pen gates, C26 and C29 in both profiles. Require the decoded
+prefix on every flush, an empty second flush and total framing of
+9 + 14 + 1 bytes. Feed each byte separately to the direct decoder with
+one output byte of room. The 32 MiB live test measured Brotli peaks of
+2180 / 2296 KiB in the two profiles. C26's high-entropy response shrank
+from 148098 to 148094 bytes.
+
+Re-running C30 at -O2 returned 24 bytes for the timer on both servers
+and the same 9057 staged / 9421 stock bulk sizes. First-to-second decoded
+chunk separation was 147 ms staged and 152 ms stock. Staged Brotli p50
+was 972 ms against 321 ms stock. The identity case also took 979 ms
+against 326 ms. These timings on shared CPUs show no latency win.
+Keep the bounded history and investigate the common Scriptw path before
+increasing per-request workspace. This does not close C27's size gap
+for repeated data separated by more than the configured history.

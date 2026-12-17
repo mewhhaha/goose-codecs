@@ -90,6 +90,17 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(int.from_bytes(z[:2], "big") % 31, 0)
         self.assertEqual(z[-4:], bytes.fromhex("09 1e 01 de"))
 
+    def test_brotli_aligned_flush(self):
+        # Each stored block ends on a byte boundary. No padding metadata
+        # is needed, even when the next operation is another flush.
+        first, tail = b"first\n", "second 猫\n".encode()
+        ops = [(b"P", first), (b"F", b""), (b"F", b""), (b"P", tail), (b"F", b""), (b"E", b"")]
+        self.verify(BR, 2, ops)
+        frames = calls(BR, 2, ops)
+        self.assertEqual([len(data) for _, data in frames], [0, 9, 0, 0, 14, 1])
+        wire = b"".join(data for _, data in frames)
+        self.assertEqual(decode("br", wire, 17, chunk=1, room=1), first+tail)
+
     def test_brotli_cross_flush_window(self):
         # A stored block is valid history. 2^16 - 16 is the largest
         # permitted backward reference for this window, inclusive.

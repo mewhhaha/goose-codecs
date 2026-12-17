@@ -65,7 +65,8 @@ fn br_boundary(e: Brotli&, out: u8[>..]&, final: bool) {
     }
     if final {
         codecbr::emit_bits(out, e.bits, 3, 2); // ISLAST and ISLASTEMPTY
-    } else {
+    } else if e.bits.used != 0 {
+        // An aligned meta-block is already visible to the decoder.
         // Empty metadata block. ISLAST=0, MNIBBLES tag 3, reserved and
         // MSKIPBYTES both zero. Its required padding completes the byte.
         codecbr::emit_bits(out, e.bits, 6, 6);

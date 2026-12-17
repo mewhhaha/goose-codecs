@@ -274,3 +274,9 @@ For the [C55 queue trace](SPEC.md#c55--two-cpu-dd-scheduling-and-queue-traffic),
 run C54's public series with `--before-slide --series --queue` under
 `taskset -c 0,1` or two available logical CPUs. Use a separate run for
 `--split`. Test trace rejection with `python3 integration/test_queue_profile.py`.
+
+[C56](SPEC.md#c56--two-cpu-encoder-sizing) compares one and two encoder
+processes without changing the installer. On two CPUs run
+`python3 integration/test_native_stream.py --single ../goose-linux`
+and repeat C47 with `--single --series`, then `--single --series --queue`.
+The single process lost throughput in every two-client repeat.

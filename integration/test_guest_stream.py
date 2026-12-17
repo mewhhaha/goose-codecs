@@ -89,12 +89,12 @@ def cancel(ev, port, mode):
         s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
 
-def verify_abort(ev, elf, source):
+def verify_abort(ev, elf, source, expected):
     class Aborted(Exception):
         pass
 
     # Stop the harness with an open response. Check both guest workers
-    # and both stream encoder workers, independent of normal joins.
+    # and the stream encoder workers, independent of normal joins.
     joined = []
     try:
         with ev.server(elf, source, 2, reaped=joined) as (port, _):
@@ -103,14 +103,14 @@ def verify_abort(ev, elf, source):
                 assert r.read(1)
                 raise Aborted
     except Aborted:
-        assert joined == [4], joined
-        print("aborted harness reaped four workers", flush=True)
+        assert joined == [expected], joined
+        print("aborted harness reaped",expected,"workers", flush=True)
 
 
-def verify(ev, elf, source):
+def verify(ev, elf, source, *, expected=4):
     import stream_barrier
     stream_barrier.verify(ev, elf, source)
-    verify_abort(ev, elf, source)
+    verify_abort(ev, elf, source, expected)
     for mode in ALL:
         with ev.server(elf, source, 6) as (port, result):
             print(mode, "first ms, gap ms, coded bytes", incremental(ev, port, mode), flush=True)

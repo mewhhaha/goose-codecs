@@ -34,10 +34,16 @@ def build_native(work, checkout, *, instrument, sqlite=None, revision=NATIVE, co
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1:-1] not in ([], ["--routed"]) or not __debug__:
-        raise SystemExit("REQUIRED usage: python3 integration/test_native_stream.py [--routed] ../goose-linux")
+    if len(sys.argv) < 2 or sys.argv[1:-1] not in ([], ["--routed"], ["--single"]) or not __debug__:
+        raise SystemExit("REQUIRED usage: python3 integration/test_native_stream.py [--routed|--single] ../goose-linux")
     with tempfile.TemporaryDirectory() as tmp:
         from test_owner import LINUX
-        routed = "--routed" in sys.argv
-        verify(*build_native(Path(tmp), Path(sys.argv[-1]).resolve(), instrument=stream_barrier.install,
-                             revision=LINUX if routed else NATIVE, routed=routed))
+        single = "--single" in sys.argv
+        routed = single or "--routed" in sys.argv
+        def instrument(entry):
+            if single:
+                from pool_trial import single as one_worker
+                one_worker(entry)
+            stream_barrier.install(entry)
+        verify(*build_native(Path(tmp), Path(sys.argv[-1]).resolve(), instrument=instrument,
+                             revision=LINUX if routed else NATIVE, routed=routed), expected=3 if single else 4)

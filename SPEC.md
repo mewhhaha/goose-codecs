@@ -1913,3 +1913,49 @@ waiting to run increased in all four series. Keep the C54 two-client
 throughput caveat. Test eliminating redundant payload copies before
 considering more concurrency. These observations alone cannot separate
 CPU placement, memory bandwidth and kernel wakeup contention.
+
+## C56 — two-CPU encoder sizing
+
+Use the C55 Linux x86-64 host pin, compiler profiles, digests and stock
+B12 workload. In the isolated restored-server fixture compare two encoder
+processes to one owning both eight-slot tables. Keep both guest workers,
+the per-operation credit, fragment bound, negotiated response bytes and
+16 stream reservations. Keep script suspension and response handling on
+their original owners. The ordinary dual build and trial share the same
+codec sources. The trial is never selected by the server installer.
+
+Use C47's three paths and native stock argument under taskset with two
+available logical CPUs. Run these controls in each direct profile.
+
+1. Run integration/test_native_stream.py --single with the pinned Linux
+   checkout. Require three workers on abort, slow reader, parked producer,
+   stream errors, deadlines, disconnect, negotiation and reuse with stock
+   decoders for all four formats.
+2. Run integration/bench_gzip.py with --single --series. Compare the
+   restored (single), dual and stock rows. Preserve identity controls
+   and require exact candidate bytes on every request. Repeat with fresh
+   builds. Use --queue on a separate run to isolate queue residence,
+   scheduler delay and faults. Required native CI runs both modes.
+
+Uninstrumented gzip with two concurrent clients, one / two encoders.
+Each row consists of five balanced cohorts per implementation. Times are
+local observations under concurrent builds. Throughput is requests per
+second. P95 is pooled wall latency in ms.
+
+| Profile | Run | Throughput | P95 | Stock throughput |
+| --- | --- | --- | --- | ---: |
+| -O0 | A | 88.6 / 98.9 | 30.0 / 25.6 | 139.2 |
+| -O0 | B | 91.4 / 112.4 | 29.0 / 21.1 | 150.4 |
+| -O0 | C | 89.5 / 106.4 | 30.4 / 29.4 | 139.2 |
+| -O2 | A | 116.0 / 131.6 | 20.1 / 18.9 | 145.7 |
+| -O2 | B | 118.5 / 140.4 | 20.5 / 17.1 | 156.4 |
+| -O2 | C | 109.9 / 130.5 | 21.7 / 19.7 | 175.2 |
+
+The final separate -O2 trace recorded 1.51 / 3.22 ms aggregate runnable
+delay per request. Median input queue time moved the other way at 708 /
+23 microseconds per frame. At -O0 the same measures were 1.73 / 3.73 ms
+and 883 / 30 microseconds. Both sent 262144 bytes in, 262358 framed
+bytes out and had a median six minor and zero major faults. The single
+worker reduced runnable delay but serialized more work. Keep the two
+owners. No throughput gain or physical bandwidth claim is supported.
+These results do not predict native thread scheduling or other CPUs.

@@ -75,3 +75,9 @@ Use C55 to separate per-frame queue time, runnable delay and logical
 traffic for the two-CPU workload. Keep ownership local during any copy
 reduction. Preserve the single-credit protocol and compare uninstrumented
 balanced series before attributing throughput to the change.
+
+Preserve C56 as an isolated sizing experiment. Keep both encoder owners
+in the ordinary service. Next measure bounded notification coalescing
+with the same wire and parked-client tests. Require wins on both wall
+latency and throughput before changing scheduling. Keep a future native
+thread implementation subject to the same ownership and credit limits.

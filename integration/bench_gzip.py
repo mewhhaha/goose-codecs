@@ -57,9 +57,9 @@ def reference(work, native, snapshot):
         yield [("stock", port, pid)]
 
 
-def measure(ev, ports, cohorts, rounds, splits):
+def measure(ev, ports, cohorts, rounds, splits, single):
     children = {name: workers(pid) for name, _, pid in ports}
-    assert all(len(pids) == (0 if name == "stock" else 4) for name,pids in children.items())
+    assert all(len(pids) == (0 if name == "stock" else 3 if single and name == "restored" else 4) for name,pids in children.items())
 
     def cpu(name, pid):
         return {p: time.clock_gettime_ns((~p << 3) | 2) for p in [pid, *children[name]]}
@@ -135,23 +135,24 @@ def measure(ev, ports, cohorts, rounds, splits):
               *(round(x, 3) for x in (min(cpu_ms), median(cpu_ms), max(cpu_ms),
                                        wall[math.ceil(.95*len(wall))-1], len(wall)*1e9/sum(ns))))
         if name == "restored":
-            baseline = samples[profile_gzip.BASE[:7],mode,clients]
+            baseline = samples['dual' if single else profile_gzip.BASE[:7],mode,clients]
             ratios = [x/y[0] for x,y in zip(cpu_ms,baseline)]
             print("paired", mode, clients, "CPU current/prior", *(round(x,4) for x in ratios))
 
 
-def build_prior(work, sqlite, instrument):
+def build_prior(work, sqlite, instrument, single):
     # Use the same staged Linux revision and DD queue adapter. Switch only
     # the codec source link in the disposable tree, before the traced build.
     from guest_stream import select_server
     import native_audit
-    previous = profile_gzip.baseline(work)
+    previous = None if single else profile_gzip.baseline(work)
     def select(ev, src):
         entry = select_server(ev, src, native=True, sqlite=sqlite, routed=True)
         link = src/"codecs"
         assert link.is_symlink() and link.resolve() == profile_gzip.ROOT/"src/codecs"
-        link.unlink()
-        link.symlink_to(previous)
+        if previous is not None:
+            link.unlink()
+            link.symlink_to(previous)
         instrument(entry)
         return entry
     build = work/"prior"
@@ -159,20 +160,23 @@ def build_prior(work, sqlite, instrument):
     return native_audit.compile_and_audit(build, event=True, event_stage=select)
 
 
-def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False, queue=False):
+def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False, queue=False, single=False):
     if native is not None and sha256(native.read_bytes()).hexdigest() != NATIVE:
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         instrument = queue_profile.instrument if queue else cpu_split.instrument if split else lambda _: None
         def first(entry):
+            if single:
+                import pool_trial
+                pool_trial.single(entry)
             if split:
                 cpu_split.stage(work/"linux")
             instrument(entry)
         ev, elf, _ = build_native(work, linux, instrument=first, sqlite=sqlite, revision=LINUX, routed=True)
         binaries = {"restored": elf}
         if compare:
-            binaries[profile_gzip.BASE[:7]] = build_prior(work, sqlite, instrument)
+            binaries["dual" if single else profile_gzip.BASE[:7]] = build_prior(work, sqlite, instrument, single)
         else:
             print("::notice::Prior DD revision NOT RUN. Use --compare with git history.")
         snapshots(ev, work/"native/fixture/server", stock, work)
@@ -197,7 +201,7 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
                     binary, b"", count, DEADLINE, cwd=directory, leaders=leaders, stderr=stderr))
                 ports.append((name, port, leaders[0]))
                 results.append(stats)
-            measure(ev, ports + other, cohorts, rounds, splits)
+            measure(ev, ports + other, cohorts, rounds, splits, single)
             for name, split_run in splits.items():
                 split_run.report(name)
             # Keep every worker alive through its last CPU sample.
@@ -212,6 +216,12 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    single = "--single" in args
+    if single:
+        args.remove("--single")
+        if "--series" not in args or "--compare" in args or "--before-slide" in args or "--split" in args or len(os.sched_getaffinity(0)) != 2:
+            raise SystemExit("--single requires a two-CPU --series with the same codec and a separate run from --split")
+        args.append("--compare")
     split = "--split" in args
     if split:
         args.remove("--split")
@@ -233,6 +243,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide] [--series] [--split|--queue]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--single] [--series] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
-         compare=compare, series=series, split=split, queue=queue)
+         compare=compare, series=series, split=split, queue=queue, single=single)

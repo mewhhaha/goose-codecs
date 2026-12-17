@@ -1,0 +1,18 @@
+diff --git a/src/codecs/deflate.goose b/src/codecs/deflate.goose
+index db325aa..819fcce 100644
+--- a/src/codecs/deflate.goose
++++ b/src/codecs/deflate.goose
+@@ -350,2 +350,8 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
+
++// Require the compiler to prove the 18-bit filter read is in range
++// for every rolling prefix. Keep the table and mask in agreement.
++checkfree fn df_recent(w: const Deflate&, key: u32) -> u8 {
++    return w.recent[key & 0x3ffff];
++}
++
+ inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64, dist: i64, depth: i64) -> bool {
+@@ -359,3 +365,3 @@ inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64
+     let bucket = ((pos + base) >> 8) ^ 128;
+-    let last = w.recent[key & 0x3ffff];
++    let last = df_recent(w,key);
+     if ((bucket - last) & 128) == 0 {

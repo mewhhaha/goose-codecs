@@ -118,6 +118,26 @@ class StreamTest(unittest.TestCase):
             frames = b"".join(struct.pack("<I", len(b)) + b for _, b in replies)
             self.assertEqual(hashlib.sha256(frames).hexdigest(), reference)
 
+    def test_dd_flush_neighbors(self):
+        # C60, including every push length. Vary distance through the
+        # greedy window cutoff and the owner's 32 KiB step. Split each
+        # block across pushes and require an independently visible flush.
+        digest = hashlib.sha256()
+        for width in (32505,32506,32507,32767,32768,32769):
+            rng = random.Random(width)
+            block = rng.randbytes(width)
+            ops = []
+            for n in range(8):
+                data = block if n < 4 else block[:width//2]+b"TEST"*(width//8)
+                data += block[len(data):]
+                cut = (1, width//2, width-1, width)[n%4]
+                ops.extend([(b"P",data[:cut]),(b"P",data[cut:]),(b"F",b"")])
+            ops.append((b"E",b""))
+            for _,data in self.verify(GZIP,2,ops):
+                digest.update(struct.pack("<I",len(data)))
+                digest.update(data)
+        self.assertEqual(digest.hexdigest(),"b503351106d97556c0287ecd16a65ce2f603c0720380d8f03cb686a0eacc187e")
+
     def test_literal_pairs(self):
         # The second fast probe can depend on the very first insertion.
         # Move immediate repetition across both parities, the lookahead

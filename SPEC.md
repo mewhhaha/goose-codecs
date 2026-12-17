@@ -2273,3 +2273,26 @@ did not produce a repeatable end-to-end win, and duplicating the table
 updates increases maintenance. Keep the extra parity fixture in the
 regular suite. Both the trial and retained code passed all 17 stream
 tests in both profiles.
+
+## C62 — Fast compiler scope experiment
+
+Preserve C60 as the ordinary codec source. In a disposable checkout
+with local history at `578d707622995b8b4593ae70a1faaecf3dc60570`,
+apply [the isolated change](docs/experiments/C62.diff) with git apply.
+Use the C60 commands, replacing --c59 with --c60 in both programs.
+The prior arm uses C60's exact library and worker adapter. Use the same
+two stock executables, guest, level two, eight flushes, payload, CPU
+pairs and three fresh series per profile. No change to scheduling,
+probe limits, frame boundaries or completion semantics. The patch is
+excluded from the package.
+
+Run the stream, live, package, DD, staged Pen and owner checks in both
+profiles. The new neighboring cases repeat blocks of 32505–32507 and
+32767–32769 bytes, including split pushes, empty pushes, partially
+compressible blocks and eight flushes. Require stock decoding at
+each flush. The digest covers every segment length and byte in order
+and was generated identically by both C60 builds. The trial and
+ordinary builds passed all 18 stream tests in both profiles. The trial
+also passed the paired owner checks and produced the same 262284 gzip
+bytes as C60 for each measured HTTP response. Native stock differs
+only in the OS byte. Only one baseline selector may be supplied.

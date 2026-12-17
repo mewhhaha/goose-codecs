@@ -112,3 +112,10 @@ results. Keep the paired-boundary stream test. For the next fast-build
 investigation, measure helper calls in the direct backend alongside the
 same HTTP control. Prefer improvements to generated code that keep one
 source of truth for token and history updates.
+
+C62 isolates the cost of enabling broader fast-profile inlining. Preserve
+the C60 package. Keep the six neighboring payloads and frame digests in
+the normal suite. For any future compiler improvement, require a scoped
+implementation, matched DD throughput and p95 in both profiles, plus
+build time, code size and memory evidence. A win in an isolated encoder
+does not justify changing unrelated guest or host code generation.

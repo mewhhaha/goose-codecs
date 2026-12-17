@@ -102,6 +102,7 @@ fn main() {
 """
 
 
+C60 = "578d707622995b8b4593ae70a1faaecf3dc60570"
 C59 = "d411cd43dd67203d1082506ceb5a2e69d4bbfaf6"
 BEFORE_FILTER = "9f9678eb81e9c57401e4726fcd1deb95fc0b4541"
 BEFORE_SLIDE = "34e13266129ea08cb85f74ec1de9fe791c34f098"
@@ -175,16 +176,13 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("assertions required")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--compare", action="store_true", help="require local git history at "+BASE)
-    parser.add_argument("--before-slide", action="store_true", help="compare with "+BEFORE_SLIDE)
-    parser.add_argument("--c59",action="store_true",help="compare with "+C59)
-    parser.add_argument("--before-filter",action="store_true",help="compare with "+BEFORE_FILTER)
+    prior = parser.add_mutually_exclusive_group()
+    prior.add_argument("--compare", dest="base", action="store_const", const=BASE, help="compare with "+BASE)
+    for option, revision in (("--c60", C60), ("--c59", C59), ("--before-slide", BEFORE_SLIDE),
+                             ("--before-filter", BEFORE_FILTER)):
+        prior.add_argument(option, dest="base", action="store_const", const=revision, help="compare with "+revision)
     args = parser.parse_args()
-    if args.c59:
-        BASE = C59
-    if args.before_filter:
-        BASE = BEFORE_FILTER
-    if args.before_slide:
-        BASE = BEFORE_SLIDE
+    if args.base:
+        BASE = args.base
     with tempfile.TemporaryDirectory() as tmp:
-        profile(Path(tmp), args.compare or args.before_slide or args.before_filter or args.c59)
+        profile(Path(tmp), args.base is not None)

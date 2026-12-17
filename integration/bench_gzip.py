@@ -157,7 +157,7 @@ def build_prior(work, sqlite, instrument, single):
         selector.mkdir()
         for path in ("dd_owner.py","dd_owner.goose"):
             (selector/path).write_bytes(subprocess.check_output(
-                ["git","show",C59+":integration/"+path],cwd=profile_gzip.ROOT))
+                ["git","show",(profile_gzip.C60 if profile_gzip.BASE == profile_gzip.C60 else C59)+":integration/"+path],cwd=profile_gzip.ROOT))
         (work/"src").mkdir()
         (work/"src/codecs").symlink_to(previous)
         spec = importlib.util.spec_from_file_location("prior_owner",selector/"dd_owner.py")
@@ -231,6 +231,12 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if "--c60" in args:
+        if set(args) & {"--compare", "--before-filter", "--before-slide", "--single", "--c59"}:
+            raise SystemExit("choose one baseline")
+        args.remove("--c60")
+        profile_gzip.BASE = profile_gzip.C60
+        args.append("--compare")
     if "--c59" in args:
         if set(args) & {"--compare", "--before-filter", "--before-slide", "--single"}:
             raise SystemExit("choose one baseline")
@@ -270,6 +276,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--single] [--series] [--split|--queue]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--c60|--single] [--series] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
          compare=compare, series=series, split=split, queue=queue, single=single)

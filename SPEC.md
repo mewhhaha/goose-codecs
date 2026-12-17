@@ -1267,8 +1267,8 @@ No claim of complete DD persistence or shared-thread support.
 Use the C41 environment and arguments with
 `integration/test_control_stream.py`. GOOSE_REQUIRE_RESTORED=1 requires
 this test too. Both private checkouts must contain the exact commits,
-including SQLite 2bb7bbe4db518ec5ca0e2b5360866fad23d6e736 and Linux
-1aaea971e3938ceca8de0ea846e52840716103a8. Linux L43
+including SQLite b7a3c7bb77750ef1b9fb60545cf27a4fcdf778b9 and Linux
+15dd7e959f1723025763bd7c48659a99f1ec261c (C49). Linux L43
 audits the separate memory64 control owner and the staged DD public loop.
 Goose creates control.db and its first public version in an empty directory.
 Stock DD reopens committed versions. Goose reinitializes WAL sidecars.
@@ -1508,3 +1508,42 @@ the same provider used by integration/dd_owner.py in the server selector.
 
 C48 tests the job boundary. Public socket timing, full-server binding
 and a real JS runtime remain distinct integration gates.
+
+## C49 — routed DD public streams and full link
+
+Use the C36 runner with `integration/test_native_stream.py --routed ../goose-linux`
+and C48's Linux pin. Preserve the C34 producer hooks used by HTTPS.
+GOOSE_REQUIRE_LINUX=1 requires both. Run C43 and C46 again with the
+updated L51 and SQLite pins above. The release command also needs local
+Git history containing eebb064cd85299176fb1c410e9edee93063731c3.
+The three full DD encoder imports are now replaced at their real call
+sites. Both release profiles exit 1 with six HTTP and five EVP imports
+still unbound. There is no full DD executable or JS runtime claim.
+
+Both direct profiles passed independent decoding through suspended
+production, blocked writes, resets, lane reuse and concurrent timers.
+Keep the 65,536-byte queue assertion. Both the two-executor and shared
+core selectors passed all five modes through replacement, interrupted
+publication, restart and rollback. Each ran ten live transitions and
+thirty route observations. The first routed test caught inherited
+management sockets. Share the supervisor's descriptor list with the
+encoder module and close both descriptors in each child before its
+first receive. Retain the kernel checks on every new generation.
+
+Repeat C47 unchanged for the routed owner. Both servers delivered
+262,144 identity bytes or 262,284 gzip bytes with eight flushes and
+the pinned OS byte distinction. Median CPU includes the public loop
+and its four child processes. One local run in ms per request follows.
+
+| Profile | Clients | Owner CPU | Stock CPU | Owner p95 | Stock p95 | Owner req/s | Stock req/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| -O0 | 1 | 12.410 | 8.665 | 15.196 | 10.552 | 76.0 | 98.1 |
+| -O0 | 2 | 11.507 | 7.823 | 15.483 | 10.103 | 146.8 | 209.6 |
+| -O2 | 1 | 11.891 | 8.922 | 14.816 | 17.259 | 77.3 | 89.6 |
+| -O2 | 2 | 10.699 | 8.650 | 12.599 | 11.278 | 162.3 | 198.1 |
+
+Optimized identity CPU was 1.746 vs 1.949 ms for one client and
+1.748 vs 1.352 ms for two. The gzip CPU gap persists. These are
+restored public DD measurements, sensitive to scheduling. The stock
+server ran separately as a reference. Full admin and outbound service
+remain unavailable.

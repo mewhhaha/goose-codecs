@@ -127,9 +127,10 @@ jobs:
           if .venv/bin/python3 integration/bench_mixed.py >mixed.log 2>&1; then exit 1; fi
           grep -F 'required' mixed.log
           case "$GOOSE_REQUIRE_LINUX:$GOOSE_REQUIRE_MIXED" in
-            0:0) echo '::notice::C36 and C48 NOT RUN. Requires private goose-linux and pinned stock DD.' ;;
+            0:0) echo '::notice::C36, C48 and C49 NOT RUN. Requires private goose-linux and pinned stock DD.' ;;
             1:0|0:1|1:1)
               .venv/bin/python3 integration/test_native_stream.py "${GOOSE_LINUX:?private Linux checkout required}"
+              .venv/bin/python3 integration/test_native_stream.py --routed "$GOOSE_LINUX"
               .venv/bin/python3 integration/test_owner.py "$GOOSE_LINUX"
               if [ "$GOOSE_REQUIRE_MIXED" = 1 ]; then
                 .venv/bin/python3 integration/bench_mixed.py "$GOOSE_LINUX" --oracle "${GOOSE_STOCK_DD:?pinned stock DD required}"

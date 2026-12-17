@@ -15,10 +15,9 @@ def stage(work, checkout, *, sqlite=None, revision=LINUX):
     return ev, select_server(ev, src, sqlite=sqlite), ev.javascript(work)
 
 
-def select_server(ev, src, *, sqlite=None, native=False, committed=False):
+def select_server(ev, src, *, sqlite=None, native=False, committed=False, routed=False):
     from event_loop import stage as server, block, cut, replace
     dd = (src / "dd_encoding.goose").read_text()
-    install_codecs(src)
 
     def scheduler(s):
         # Keep the consumer's asynchronous reservation, accounting, job
@@ -45,6 +44,13 @@ def select_server(ev, src, *, sqlite=None, native=False, committed=False):
         s = replace(s, "queue_stream_encoding(slot, job, data);", "queue_stream_encoding(slot,slot,job,data);")
         s = replace(s, "fn pump_fetches() {", "fn pump_fetches() {\n    pump_encodings();")
         return s + pool + (ROOT / "integration/stream_pool.goose").read_text()
+
+    if routed:
+        from dd_owner import install
+        scheduler = install(src)
+    else:
+        # C34 and its HTTPS consumer pin the original phase hooks.
+        install_codecs(src)
 
     if committed:
         if not native or sqlite is not None:

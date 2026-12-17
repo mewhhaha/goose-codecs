@@ -11,7 +11,7 @@ import tempfile
 import time
 import zlib
 
-from test_live_generation import LIVE
+from test_owner import LINUX
 from test_native_stream import build_native
 from test_restored import snapshots
 
@@ -110,7 +110,7 @@ def main(linux, sqlite, stock, native=None):
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        ev, elf, _ = build_native(work, linux, instrument=lambda _: None, sqlite=sqlite, revision=LIVE)
+        ev, elf, _ = build_native(work, linux, instrument=lambda _: None, sqlite=sqlite, revision=LINUX, routed=True)
         snapshots(ev, work/"native/fixture/server", stock, work)
         path = work/"first-version"
         leaders = []

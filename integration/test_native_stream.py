@@ -13,7 +13,7 @@ from worker_host import archive_linux
 NATIVE = "c9bf7c263cd6fcb88248c93b89560baeebe230a5"
 
 
-def build_native(work, checkout, *, instrument, sqlite=None, revision=NATIVE, committed=False):
+def build_native(work, checkout, *, instrument, sqlite=None, revision=NATIVE, committed=False, routed=False):
     prerequisites(checkout)
     linux = archive_linux(work, checkout, revision)
     sys.path.insert(0, str(linux / "integration"))
@@ -23,7 +23,7 @@ def build_native(work, checkout, *, instrument, sqlite=None, revision=NATIVE, co
         raise ValueError("native selector pin mismatch")
 
     def select(module, src):
-        entry = select_server(module, src, native=True, sqlite=sqlite, committed=committed)
+        entry = select_server(module, src, native=True, sqlite=sqlite, committed=committed, routed=routed)
         instrument(entry)
         return entry
 
@@ -34,7 +34,10 @@ def build_native(work, checkout, *, instrument, sqlite=None, revision=NATIVE, co
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or not __debug__:
-        raise SystemExit("REQUIRED usage: python3 integration/test_native_stream.py ../goose-linux")
+    if len(sys.argv) < 2 or sys.argv[1:-1] not in ([], ["--routed"]) or not __debug__:
+        raise SystemExit("REQUIRED usage: python3 integration/test_native_stream.py [--routed] ../goose-linux")
     with tempfile.TemporaryDirectory() as tmp:
-        verify(*build_native(Path(tmp), Path(sys.argv[1]).resolve(), instrument=stream_barrier.install))
+        from test_owner import LINUX
+        routed = "--routed" in sys.argv
+        verify(*build_native(Path(tmp), Path(sys.argv[-1]).resolve(), instrument=stream_barrier.install,
+                             revision=LINUX if routed else NATIVE, routed=routed))

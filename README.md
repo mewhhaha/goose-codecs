@@ -207,3 +207,7 @@ the measured CPU, latency and throughput gap.
 [C48](SPEC.md#c48--executor-owned-dd-encoders) exercises the shared
 DD encoder service on two forked workers, including fragmented jobs,
 cancellation, stale replies and independently decoded HTTP bytes.
+
+[C49](SPEC.md#c49--routed-dd-public-streams-and-full-link) runs that
+owner in the DD public loop and reports the matched stock CPU and wire
+results. The full Linux link still needs HTTP and WebCrypto providers.

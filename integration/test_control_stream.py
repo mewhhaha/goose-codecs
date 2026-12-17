@@ -9,8 +9,8 @@ import tempfile
 import test_live_generation as live
 from test_native_stream import build_native
 
-HOST = "1aaea971e3938ceca8de0ea846e52840716103a8"
-OWNER = "2bb7bbe4db518ec5ca0e2b5360866fad23d6e736"
+HOST = "15dd7e959f1723025763bd7c48659a99f1ec261c"
+OWNER = "b7a3c7bb77750ef1b9fb60545cf27a4fcdf778b9"
 
 
 def verify(linux, server, control, oracle, workers):
@@ -42,11 +42,21 @@ def verify(linux, server, control, oracle, workers):
 def main(checkout, sqlite, oracle, release, core):
     def install(entry):
         import generation
+        from event_loop import block, replace
         generation.install(entry, committed=True, core=core)
+        # Share the generation's descriptor list with the routed owner.
+        # Children must close both sockets before reading their inbox.
+        source = entry.read_text()
+        fds = block(source, "var inherited_listener:", "fn command(")
+        entry.write_text(replace(source, fds, ""))
+        service = entry.parent/"dd_encoding.goose"
+        start = "thread_fn encoding_worker(lane: i64) {"
+        service.write_text("import linux.worker;\nimport linux.poll;\n"+fds+
+                           replace(service.read_text(), start, start+"\n    close_management();"))
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        ev, server, _ = build_native(work,checkout,instrument=install,revision=HOST,committed=True)
+        ev, server, _ = build_native(work,checkout,instrument=install,revision=HOST,committed=True,routed=True)
         linux = ev.dd.ROOT
         import test_control_owner as owner
         if owner.sql_registration.OWNER != OWNER:
@@ -59,7 +69,7 @@ def main(checkout, sqlite, oracle, release, core):
                         linux,server,control,oracle,"3" if core else "4"],cwd=source,timeout=300,check=True)
         if release:
             # Never substitute the scoped server for an upstream executable.
-            p = subprocess.run([sys.executable,linux/"integration/full_dd_native.py",sqlite],
+            p = subprocess.run([sys.executable,linux/"integration/full_dd_native.py",sqlite,Path(__file__).resolve().parents[1]],
                                cwd=linux,timeout=480)
             if p.returncode:
                 raise SystemExit(p.returncode)

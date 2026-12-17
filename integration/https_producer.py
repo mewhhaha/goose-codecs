@@ -62,7 +62,7 @@ def export(ev, elf, source, dest):
     assert stats[0].peak <= 65536
     manifest = dict(version=1, dd=DD, linux=LINUX, guest_sha256=GUEST, records=records)
     data = (json.dumps(manifest, indent=2)+"\n").encode()
-    assert sha256(data).hexdigest() == "52471696d3ae683c596d7940b6c2d666829f5ce79c649e256cbddb0216540b5b"
+    assert sha256(data).hexdigest() == "f9e9906c1029b1414eea2eaf90296f533bd44f9e4917bddac6c76ac7b26dce31"
     (dest / "manifest.json").write_bytes(data)
 
 

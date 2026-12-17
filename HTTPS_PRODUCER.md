@@ -10,7 +10,7 @@ This is an offline replay. C29 separately checks live delivery and timing.
 
 Run from the goose-codecs checkout with C29's pinned tools, Python
 dependencies and strace. Use a private checkout of goose-linux containing
-`810669c078226b2a45bd99a95ae6843781329200`. For the second command use
+`70e3f7ca6e51b432f5c70eea2161cc67326dadae`. For the second command use
 goose-https at `cdda603a3af6a16af31473a23447cce24f683f72`, including
 that project's documented test prerequisites for OpenSSL, GCC and
 libcurl with all four codings. Both selectors read git archives of
@@ -45,7 +45,7 @@ The server is a private direct-AOT stage of DD
 
 `manifest.json` version 1 contains dd, linux, guest_sha256 and records.
 Its SHA-256 is
-`52471696d3ae683c596d7940b6c2d666829f5ce79c649e256cbddb0216540b5b`.
+`f9e9906c1029b1414eea2eaf90296f533bd44f9e4917bddac6c76ac7b26dce31`.
 Each record contains file, route, coding, complete, wire_sha256 and
 decoded_sha256. Expect all 15 combinations of the following routes with
 identity, gzip, deflate (zlib), br and zstd. The 320 KiB per-capture

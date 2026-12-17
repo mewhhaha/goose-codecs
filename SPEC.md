@@ -461,7 +461,7 @@ Audit both builds and artifacts using tests/audit.py.
 ### C24. Two process workers and cancellation
 
 With a separate private goose-linux clone containing
-`810669c078226b2a45bd99a95ae6843781329200`, run from this repo:
+`70e3f7ca6e51b432f5c70eea2161cc67326dadae`, run from this repo:
 
 ```sh
 for opt in -O0 -O2; do
@@ -707,7 +707,10 @@ codec state until finish, error or cancellation. Return credit to the
 producer only after the current wire chunk drains. Keep the queue
 packet cap at 64 KiB with at most 49,152 bytes of input per operation.
 Retain DD's fixed reservation limit. Require zero pending and reserved
-encodings at shutdown and join all four processes.
+encodings at shutdown and join all four processes. Also abort the test
+supervisor after receiving the first byte of an active Brotli response.
+L30 must reap the server and all four adopted workers on this path.
+Do not count emergency cleanup as a successful server join.
 
 Require identity, gzip, HTTP deflate, Brotli and Zstandard. Use DD's
 actual /stream guest. Decode the first chunk with an independent
@@ -722,6 +725,12 @@ at once, check incomplete framing and reuse. In the local optimized run
 the five timer gaps were 142–148 ms and the largest observed pending
 socket remainder was 12,321 bytes. This measures the user-space remainder,
 excluding socket buffers, interpreter memory and codec workspaces.
+
+One extra two-CPU stress run missed the 70 ms threshold on the
+identity request immediately after a reset. Separate full runs passed
+in both profiles. The threshold remains mandatory and failures include
+the coding, initial delay and observed gap. This is an unresolved
+timing sensitivity, so no scheduling or tail latency guarantee is made.
 
 This staged consumer covers streamed Scriptw responses. Buffered bodies
 still have separate C9 and C23 gates. No shared-address-space thread,
@@ -889,7 +898,9 @@ The historical comparison is manual. No default CI access to siblings.
 
 #### Local C33 sample
 
-Linux x86-64, shared runner, two-CPU affinity. Warm serial -O2
+Linux x86-64, shared runner, two-CPU affinity. The measured L28 revision
+was `810669c078226b2a45bd99a95ae6843781329200`. L30 changes test
+supervision and leaves the event-server implementation intact. Warm serial -O2
 instrumented means in milliseconds, with the old and current Linux pin.
 
 | Coding | Old total | Old init | Current total | Current steps | Transfer | Encoder |

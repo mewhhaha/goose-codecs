@@ -8,7 +8,7 @@ import tarfile
 
 from consumer import DD, ROOT, OUT, dd
 
-LINUX = "810669c078226b2a45bd99a95ae6843781329200"
+LINUX = "70e3f7ca6e51b432f5c70eea2161cc67326dadae"
 
 
 def module(path):

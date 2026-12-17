@@ -45,7 +45,9 @@ def incremental(ev, port, mode, accept=None):
         visible = time.perf_counter()
         tail = part(r)
         observed = time.perf_counter()
-        assert observed-visible >= .07, "producer timer hidden by buffering"
+        assert observed-visible >= .07, (
+            "producer timer visibility", mode, "first ms", 1000*(visible-start),
+            "gap ms", 1000*(observed-visible))
         chunks = [first, tail]
         while data := part(r):
             chunks.append(data)
@@ -83,7 +85,26 @@ def cancel(ev, port, mode):
         s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
 
+def verify_abort(ev, elf, source):
+    class Aborted(Exception):
+        pass
+
+    # Stop the harness with an open response. Check both guest workers
+    # and both stream encoder workers, independent of normal joins.
+    joined = []
+    try:
+        with ev.server(elf, source, 2, reaped=joined) as (port, _):
+            with ev.request(port, "bulk", "br", ev.BLOCK, slow=True) as s, ev.response(s) as r:
+                headers(r, "br")
+                assert r.read(1)
+                raise Aborted
+    except Aborted:
+        assert joined == [4], joined
+        print("aborted harness reaped four workers", flush=True)
+
+
 def verify(ev, elf, source):
+    verify_abort(ev, elf, source)
     for mode in ALL:
         with ev.server(elf, source, 6) as (port, result):
             print(mode, "first ms, gap ms, coded bytes", incremental(ev, port, mode), flush=True)

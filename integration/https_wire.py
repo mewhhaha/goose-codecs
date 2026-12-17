@@ -27,7 +27,7 @@ def verify(root, records, profile):
     build_reference()  # Separate libcurl process. The candidate must leave it idle.
     certificates(root)
     data = (records / "manifest.json").read_bytes()
-    assert sha256(data).hexdigest() == "52471696d3ae683c596d7940b6c2d666829f5ce79c649e256cbddb0216540b5b"
+    assert sha256(data).hexdigest() == "f9e9906c1029b1414eea2eaf90296f533bd44f9e4917bddac6c76ac7b26dce31"
     manifest = json.loads(data)
     assert manifest["version"] == 1
     pending = {(r, m) for r in ("stream", "bulk", "broken")

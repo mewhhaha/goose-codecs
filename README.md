@@ -49,7 +49,8 @@ for HTTP deflate, and `var state = codecs::Brotli {};` for br. The DEFLATE famil
 accepts an optional level from -2 through 9. -2 means Huffman only, -1 selects
 level 6 and 0 stores uncompressed data. The default here is 2, matching DD.
 Use one mutable state per stream. Avoid copying it. DEFLATE uses about 450 KiB
-of state. Brotli uses at most 64 KiB of pending input and per-block scratch.
+of state. Brotli budgets 64 KiB of pending input and about 704 KiB
+for retained match state, plus per-block scratch and caller output.
 
 Import `codecs.zstd` and use `var state = codecs::zstd();` for RFC 8878.
 Use level 1 for the fast matcher or 2 (default) or 3 for double-fast.
@@ -68,8 +69,8 @@ frame with unknown content size and no dictionary.
   limit caller memory. No asynchronous scheduling or socket ownership is
   implied.
 
-Brotli uses Pen's prefix code encoder with fresh 32 KiB match searches per
-meta-block. It falls back to stored blocks, flushes via empty metadata blocks
+Brotli uses Pen's prefix code encoder with a 64 KiB window. It retains
+match history across blocks and application flushes. It falls back to stored blocks, flushes via empty metadata blocks
 and finishes with an empty last block. No shared dictionary or quality control
 is implemented. The library does not implement
 DD's native encoder handle ABI. See [third-party notices](THIRD_PARTY.md).

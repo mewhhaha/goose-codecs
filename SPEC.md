@@ -71,8 +71,8 @@ comparisons with different overhead and window settings.
 | zlib | .00632 / .00632 | 206 / 1750 | 28 / 51 |
 | br | .01160 / .0000194 | 156 / 967 | 29 / 481 |
 
-The synthetic JSON repeats a short line. Brotli rebuilds prefix trees and
-history every block and has a substantial ratio gap here. Random input expands
+The synthetic JSON repeats a short line. The original encoder rebuilt both prefix trees and match history
+every block. C28 retains the history. Random input expands
 slightly for all formats. Keep representation selection and fallback in the
 consumer.
 
@@ -638,6 +638,47 @@ The numbers below are for the encoder at 925ea86.
 | br | 28561 / 109464 | 17.24 / 12.51 | 43.16 / 55.53 | 64.13 / 75.72 |
 | zstd | 31376 / 28619 | 16.53 / 15.03 | 44.29 / 46.55 | 68.55 / 66.79 |
 
-Brotli's missing cross-block search stands out on this repeated input.
+The original Brotli encoder's missing cross-block search stands out on this repeated input.
 The sample is too small to establish service tail latency or release
 parity. The full DD event loop still has to run under direct AOT.
+
+### C28. Retain bounded Brotli history across HTTP flushes
+
+Keep WBITS=16 and enforce the maximum legal distance of 65520 bytes.
+A stream owns its 64 KiB history ring, 128 KiB of relative hash links
+and 512 KiB of absolute heads. Keep at most 64 KiB pending input.
+Preserve history across stored blocks and empty metadata sync points.
+Bound a match search to 32 probes. Use all 24 RFC 7932 copy lengths,
+including a single match for all 65536 bytes of a meta-block. The
+original DEFLATE-derived 258-byte search cap duplicated work on long
+copies. The retained index avoids rebuilding a window on every flush.
+
+Run tests/test_stream.py, tests/live.py, the DD and Pen gates and C26–27
+in each profile. The new window test checks repeats at 49152, 65519,
+65520, 65521 and 65536 bytes with an intervening flush. Require a small
+second block only within the legal window and rotate the ring across
+mixed stored and overlapping copies. Check the last four copy code
+boundaries through 65536 with stock Brotli and the direct decoder.
+The C7 32 MiB encoder probe peaked at 2184 KiB (-O0) and 2296 KiB
+(-O2) on the test host. This includes the driver and its buffers.
+
+Repeating C27 with the same guest and stock binary reduced the staged
+Brotli payload from 109464 to 40958 bytes (62.6%). Stock DD used
+28561 bytes. The other four sizes were unchanged. The C26 high-entropy
+Brotli response remained larger than the packet limit at 148098 bytes.
+The largest outbound payload across all five modes was 32801 bytes.
+In the optimized profile the checked transport built in 6.37 seconds
+with a 3027087-byte Wasm module and a 9017723-byte static ELF.
+
+| Coding | Stock / staged MiB/s | Stock / staged p50 ms | Stock / staged p95 ms |
+| --- | ---: | ---: | ---: |
+| identity | 15.76 / 14.85 | 44.55 / 44.84 | 63.13 / 67.92 |
+| gzip | 15.50 / 13.83 | 43.26 / 51.13 | 67.09 / 75.92 |
+| deflate | 16.64 / 13.07 | 43.13 / 52.45 | 63.95 / 77.93 |
+| br | 16.72 / 13.18 | 43.94 / 52.33 | 66.57 / 68.07 |
+| zstd | 14.18 / 15.10 | 47.96 / 44.86 | 75.15 / 69.45 |
+
+These are observations on shared CPUs. C27's different HTTP framing,
+worker dispatch and stock Brotli window still matter. This establishes
+a payload reduction on a repeated workload, without claiming a latency
+win or production parity.

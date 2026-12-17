@@ -26,7 +26,8 @@ is distributed under [MIT](licenses/pen-MIT). Retain that notice.
 `src/codecs/br_block.goose` combines the LZ77 match finder and bit helpers
 from `deflate.goose` with the prefix trees and run encoder from
 `brotli.goose`. The adaptation uses a local namespace and non-final 64 KiB
-or smaller blocks. `src/codecs/brotli.goose` supplies stream framing, stored
+or smaller blocks. It adds a bounded history ring with relative hash links
+and supports all RFC 7932 copy length codes. `src/codecs/brotli.goose` supplies stream framing, stored
 blocks, buffering, sync points and finalization.
 
 ## kaitk/goose-compress

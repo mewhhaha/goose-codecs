@@ -10,6 +10,8 @@ from pathlib import Path
 import brotli
 import zstandard
 
+from test_decode import decode
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build"
 RAW, BR, ZSTD, GZIP, ZLIB = 0, 1, 2, 3, 4
@@ -50,7 +52,7 @@ def calls(kind, level, ops):
 class StreamTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run(["./build.sh", "encode", "frames"], cwd=ROOT, check=True, timeout=180)
+        subprocess.run(["./build.sh", "encode", "frames", "decode"], cwd=ROOT, check=True, timeout=180)
 
     def verify(self, kind, level, ops):
         replies = calls(kind, level, ops)
@@ -87,6 +89,44 @@ class StreamTest(unittest.TestCase):
         z = subprocess.check_output([OUT / "encode.elf", "zlib"], input=data)
         self.assertEqual(int.from_bytes(z[:2], "big") % 31, 0)
         self.assertEqual(z[-4:], bytes.fromhex("09 1e 01 de"))
+
+    def test_brotli_cross_flush_window(self):
+        # A stored block is valid history. 2^16 - 16 is the largest
+        # permitted backward reference for this window, inclusive.
+        for n in (49152, 65519, 65520, 65521, 65536):
+            with self.subTest(distance=n):
+                data = random.Random(99).randbytes(n)
+                ops = [(b"P", data), (b"F", b""), (b"P", data), (b"F", b""), (b"E", b"")]
+                self.verify(BR, 2, ops)
+                frames = calls(BR, 2, ops)
+                wire = b"".join(part for _, part in frames)
+                self.assertEqual(decode("br", wire, n*2, chunk=31, room=97), data*2)
+                second = len(frames[2][1])+len(frames[3][1])
+                if n <= 65520:
+                    self.assertLess(second, n//10)
+                else:
+                    self.assertGreater(second, n*9//10)
+        # Force the match to cross the end of history, then overlap the
+        # current slice. Interleave tiny stored blocks and wrap the ring.
+        pattern = bytes(range(251))
+        ops = []
+        for _ in range(12):
+            for data in (pattern, pattern*93, b"x", b"odd", pattern*127):
+                ops.extend([(b"P", data), (b"F", b"")])
+        self.verify(BR, 2, ops+[(b"E", b"")])
+
+    def test_brotli_long_copies(self):
+        # Cover the four long copy codes, their boundaries and a complete
+        # 65536-byte meta-block match, whose length does not fit a u16.
+        for length in (325, 326, 581, 582, 1093, 1094, 2117, 2118, 65535, 65536):
+            with self.subTest(length=length):
+                prefix = b"x"*32
+                ops = [(b"P", prefix), (b"F", b""), (b"P", b"x"*length), (b"E", b"")]
+                self.verify(BR, 2, ops)
+                wire = b"".join(part for _, part in calls(BR, 2, ops))
+                self.assertEqual(decode("br", wire, length+32, chunk=1, room=3),
+                                 prefix+b"x"*length)
+                self.assertLess(len(wire), 128)
 
     def test_zstd_frame(self):
         # First store noise verbatim. The second block can only be small

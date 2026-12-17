@@ -237,9 +237,11 @@ fn deflate_reset(w: Deflate&) {
 
 // --- Matching --------------------------------------------------------------
 
+fn df_hash3(v: u32) -> i64 { return ((v * 2654435761) >> (32 - 15)); }
+
 fn df_hash(w: const Deflate&, p: i64) -> i64 {
     let v = (w.window[p] as u32) << 16 | (w.window[p + 1] as u32) << 8 | w.window[p + 2];
-    return ((v * 2654435761) >> (32 - 15));
+    return df_hash3(v);
 }
 
 // Inserts the string at p into its hash chain: the previous head.
@@ -329,6 +331,47 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
     w.block_bytes += len;
 }
 
+// Greedy levels need no delayed decision. Gather a run of definite
+// literals with a rolling prefix, preserving the chain at every offset.
+// Stop BEFORE an ambiguous position. The ordinary matcher inserts that
+// position and searches from the original head with its full budget.
+fn df_greedy_literals(w: Deflate&, flush: bool) {
+    let need = if flush { DF_MIN_MATCH } else { DF_MIN_LOOKAHEAD };
+    let count = min(w.lookahead - need + 1, DF_TOKENS - w.ntok);
+    if count <= 0 { return; }
+    let start = w.strstart;
+    let stop = start + count;
+    let dist = w.max_dist;
+    let depth = w.chain;
+    var pos = start;
+    var key = (w.window[pos] as u32) << 8 | w.window[pos + 1];
+    var token = w.ntok;
+    while pos < stop {
+        key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
+        let c = key >> 16;
+        let hash = df_hash3(key);
+        let head = w.head[hash];
+        var cur = head as i64;
+        var left = depth;
+        // A different first byte cannot yield a three-byte match.
+        while cur >= 0 && pos - cur <= dist && left > 0 && w.window[cur] != c {
+            cur = w.prev[cur & (DF_WSIZE - 1)] as i64;
+            left--;
+        }
+        if cur >= 0 && pos - cur <= dist && left > 0 { break; }
+        w.prev[pos & (DF_WSIZE - 1)] = head;
+        w.head[hash] = pos as! i32;
+        w.tokens[token] = c;
+        w.lit_freq[c]++;
+        pos++;
+        token++;
+    }
+    w.ntok = token;
+    w.strstart = pos;
+    w.block_bytes += pos - start;
+    w.lookahead -= pos - start;
+}
+
 // Matches what the window holds: with `flush`, to the end of the input
 // taken; otherwise while the lookahead is long enough for the longest
 // match. Writes a block whenever the token buffer fills.
@@ -343,6 +386,11 @@ fn df_compress(w: Deflate&, out: u8[>..]&, flush: bool) {
             w.lookahead--;
             if w.ntok >= DF_TOKENS { df_block(w, out, false); }
             continue;
+        }
+        if !lazy_mode {
+            df_greedy_literals(w, flush);
+            if w.ntok >= DF_TOKENS { df_block(w, out, false); continue; }
+            if w.lookahead < DF_MIN_LOOKAHEAD && !flush { return; }
         }
         var hash_head: i64 = -1;
         if w.lookahead >= DF_MIN_MATCH { hash_head = df_insert(w, w.strstart); }

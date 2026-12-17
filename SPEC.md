@@ -1322,3 +1322,31 @@ At cdcdd56 on this x86-64 workspace, direct -O2 took 7.09 ms including
 on CPUs 0–3 took median 16.76 and 15.86 ms CPU per gzip request for
 one and two clients. Identity took 1.05 and 1.23 ms. The controller
 observed all 1056 emissions and 134 served requests with zero cancellations.
+
+### Greedy literal runs
+
+Only levels 1–3 batch literal decisions. Maintain the rolling three-byte
+prefix, hash chain and token frequency at every position. Stop at the
+same lookahead and token limits or before a possible match. Every
+candidate excluded by the fast path must differ in its first byte or
+fall outside the original search budget or distance. Resolve ambiguous
+positions with the unchanged matcher. Leave lazy parsing, stored
+blocks, block selection and checksum policy alone. No new history,
+unbounded buffering, flush deferral or entropy-based bypass.
+
+The stream test constructs 34 distinct colliding prefixes, varies the
+chain depth across the 4, 8 and 32 search limits, splits real matches
+and slides the window. Decode with zlib and compare all call lengths,
+statuses and bytes against the pre-change 8432aab transcripts. Both
+profiles also reproduced the complete HTTPS C34 manifest including
+the interrupted streams, SHA-256
+f9e9906c1029b1414eea2eaf90296f533bd44f9e4917bddac6c76ac7b26dce31.
+
+Local -O2 after batching took 4.89 ms total, 3.90 match, 0.41 block,
+0.28 fill and 0.21 CRC. Public CPU fell to 11.15 and 10.73 ms per
+gzip request (one and two clients). Identity measured 1.33 and
+1.47 ms. Median gzip client time was 11.75 and 11.98 ms, with p95
+14.41 and 13.80 ms. Same affinity and workload as above, separate
+runs on shared hardware. These samples establish the direction here.
+They do not establish parity with the native stock server or measure
+TLS. Repeat HTTPS B12 with the new producer pin for that comparison.

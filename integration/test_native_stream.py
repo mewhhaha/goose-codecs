@@ -10,10 +10,10 @@ from test_guest_stream import verify
 from test_transport import prerequisites
 from worker_host import archive_linux
 
-NATIVE = "c07e97c7c49dd61e015147f09efb6995e49610bf"
+NATIVE = "71cf57cafe3c880fa482bc07c9d5cec27aa46b8d"
 
 
-def build_native(work, checkout, *, instrument):
+def build_native(work, checkout, *, instrument, sqlite=None):
     prerequisites(checkout)
     linux = archive_linux(work, checkout, NATIVE)
     sys.path.insert(0, str(linux / "integration"))
@@ -23,7 +23,7 @@ def build_native(work, checkout, *, instrument):
         raise ValueError("native selector pin mismatch")
 
     def select(module, src):
-        entry = select_server(module, src, native=True)
+        entry = select_server(module, src, native=True, sqlite=sqlite)
         instrument(entry)
         return entry
 

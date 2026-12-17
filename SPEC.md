@@ -1089,3 +1089,16 @@ timings. Do not treat this as a worst-case bound. The next gate is native
 negotiated delivery from restored routes under mixed load and live
 disconnect during CPU work. C34 replay still uses Linux 70e3f7c and
 regenerated identical bytes and manifest in both profiles.
+
+## C37 — native streaming on restored DD routes
+
+Run `GOOSEW_DAEMON=0 GOOSE_OPT=-O2 python3 integration/test_native_restored.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server`
+in the oracle environment and repeat at -O0. The C32 required mode
+`GOOSE_REQUIRE_RESTORED=1` includes this gate. Both stock DD backups pass
+through L33's native startup validation and the public poll loop. A hidden
+route stays private. For each version C29's independent decoders check the
+first chunk before consuming the tail in all five modes. A constrained
+Zstd reader, competing request, incomplete gzip response and Brotli reset
+must leave no outstanding jobs or codec reservations. Check that the
+control image remains byte-identical and no files are added. C34 keeps its
+own producer pin. These are offline backups with no live control edits.

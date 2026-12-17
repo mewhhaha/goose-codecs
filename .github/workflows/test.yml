@@ -56,15 +56,16 @@ jobs:
         env:
           GOOSE_REQUIRE_RESTORED: ${{ vars.GOOSE_REQUIRE_RESTORED || '0' }}
         run: |
-          for test in test_restored profile_restored; do
+          for test in test_restored test_native_restored profile_restored; do
             if .venv/bin/python integration/$test.py >restored.log 2>&1; then exit 1; fi
             grep -F "REQUIRED usage" restored.log
           done
           case "$GOOSE_REQUIRE_RESTORED" in
-            0) echo '::notice::C32 and C33 NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
+            0) echo '::notice::C32, C33 and C37 NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
             1)
               set -- "${GOOSE_LINUX:?private host required}" "${GOOSE_SQLITE:?private SQLite required}" "${GOOSE_STOCK_DD:?stock server required}"
               .venv/bin/python integration/test_restored.py "$@"
+              .venv/bin/python integration/test_native_restored.py "$@"
               .venv/bin/python integration/profile_restored.py "$@"
               .venv/bin/python integration/bench_guest_stream.py "$1" --restored "$2" --oracle "$3"
               ;;

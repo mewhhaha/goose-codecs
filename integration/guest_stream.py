@@ -16,8 +16,6 @@ def stage(work, checkout, *, sqlite=None, revision=LINUX):
 
 
 def select_server(ev, src, *, sqlite=None, native=False):
-    if native and sqlite is not None:
-        raise ValueError("native restored routes require a separate selector")
     from event_loop import stage as server, block, cut, replace
     dd = (src / "dd_encoding.goose").read_text()
     install_codecs(src)
@@ -54,7 +52,7 @@ def select_server(ev, src, *, sqlite=None, native=False):
     else:
         import test_routes
         test_routes.install_sqlite(src, sqlite)
-        entry = test_routes.build(src, codecs=scheduler)
+        entry = test_routes.build(src, codecs=scheduler, native=True) if native else test_routes.build(src, codecs=scheduler)
     text = replace(entry.read_text(), "    init_fetches();", "    init_fetches();\n    start_pool();")
     entry.write_text(replace(text, "    script_shutdown();", "    stop_pool();\n    script_shutdown();"))
     return entry

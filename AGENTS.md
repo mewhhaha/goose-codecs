@@ -15,6 +15,7 @@ design. Include fixtures, reference implementations and a measurable exit test.
   Test bounded delivery and cancellation across the pinned Scriptw worker boundary.
   Exercise actual suspended guests, incremental wire visibility and lane-owned encoder state through the DD public poll loop.
   Check negotiated streams on restored stock deployments and rollback using the same pinned Linux harness.
+  Pair native startup validation and streaming on both restored versions. Compare cold and warm DD traffic before changing compilation or caching.
   Attribute DD latency on restored routes to interpreter steps, executor waits, transport and encoder work before tuning.
   Require observed producer suspension and writer backpressure before manual test release. Record timer misses alongside latency distributions.
   Compare stock, interpreted and native DD under held and reset clients. Preserve the C34 pin and isolate canceled guests.

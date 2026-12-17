@@ -49,11 +49,12 @@ var profiling_lane: i64 = -1;
                   'trace("received",lane); if lane != SYNC_LANE { executor::acquire(); } trace("permit",lane);')
     mark("    var msg = ScriptResult {", "publish")
     mark("            g_fetch.local_reads += reply.local_reads;", "result", "reply.lane")
-    mark("    var work = EncodeJob { slot: slot,", "encode_send")
-    mark("        encode_work(job, done, state, false);", "encode_begin")
-    mark("        assert(done.wire.len < 64000);", "encode_end")
-    s = replace(s, "var done = Encoded { slot: job.slot,", "var done = Encoded { sid: lane, slot: job.slot,")
-    mark("        g_encoding.pending -= 1;", "encoded", "done.sid")
+    # Correlate by operation, including trailer work after a lane has
+    # been reused. Reserve trace IDs 0..8 for guest and startup lanes.
+    mark("        work.sid = encode_serial;", "encode_send", "work.sid+16", after=True)
+    mark("        encode_work(job, done, state, false);", "encode_begin", "job.sid+16")
+    mark("        assert(done.wire.len < 64000);", "encode_end", "job.sid+16")
+    mark("        g_encoding.pending -= 1;", "encoded", "done.sid+16")
     mark("        let n = tcp::wait(poll, wait_ms);", "wait", "-1")
     mark("        let n = tcp::wait(poll, wait_ms);", "ready", "-1", True)
     for fn in ["invoke_func_with_host", "run_active_frames"]:

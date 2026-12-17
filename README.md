@@ -161,3 +161,10 @@ For native Scriptw streams and two-client fairness, see C35–C36 in
 [SPEC.md](SPEC.md). The [native test](integration/test_native_stream.py)
 uses a separate private Linux pin. The [mixed comparison](integration/bench_mixed.py)
 requires a stock DD oracle. Neither changes the HTTPS producer pin.
+
+For native workers serving stock deployment backups, run the
+[restore and disconnect test](integration/test_native_restored.py)
+and [restart comparison](integration/bench_native_restored.py) with
+the same three arguments as C32. C37–C40 in [SPEC.md](SPEC.md)
+cover negotiated streaming, cancellation during JavaScript execution
+and rejection of stale encoder replies. These remain opt-in paired tests.

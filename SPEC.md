@@ -879,6 +879,9 @@ request. Check ten Scriptw exchanges, nine segment installs and nine
 encoder jobs per coded response including finish. Abort on unmatched
 events, extra initializations on warm serial requests or wrong bytes.
 The baseline must initialize three times on the warm path.
+C40 reserves the sid field for operation identity. Match all four encoder
+timestamps by that identity, starting at ID issuance after the input
+copy. Guest lane IDs and startup validation use separate trace numbers.
 
 Mean milliseconds per request use a common monotonic clock across
 processes. Step time includes callbacks and initialization, excludes

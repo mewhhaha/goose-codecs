@@ -269,3 +269,8 @@ done
 The local replay may reuse hash-verified tool archives from build/
 and a preinstalled environment matching the workflow dependencies.
 A successful replay does not verify hosted scheduling or private jobs.
+
+For the [C55 queue trace](SPEC.md#c55--two-cpu-dd-scheduling-and-queue-traffic),
+run C54's public series with `--before-slide --series --queue` under
+`taskset -c 0,1` or two available logical CPUs. Use a separate run for
+`--split`. Test trace rejection with `python3 integration/test_queue_profile.py`.

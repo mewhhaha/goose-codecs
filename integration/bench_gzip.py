@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from hashlib import sha256
 import math
+import os
 from pathlib import Path
 import shutil
 from statistics import median
@@ -18,6 +19,7 @@ from test_restored import snapshots
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tests"))
 import profile_gzip
 import cpu_split
+import queue_profile
 
 ROUNDS = 20
 NATIVE = "66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619"
@@ -91,14 +93,22 @@ def measure(ev, ports, cohorts, rounds, splits):
                         # Balance position across all servers, including the middle.
                         offset = (i + cohort) % len(ports)
                         for name, port, pid in ports[offset:] + ports[:offset]:
+                            trace = splits.get(name)
+                            queued = isinstance(trace,queue_profile.Queue)
+                            if queued:
+                                before = queue_profile.sample([pid,*children[name]])
                             begin = cpu(name, pid)
                             start = time.perf_counter_ns()
                             pending = [pool.submit(sample, port, mode, expected[name]) for _ in range(clients)]
                             times, ends = zip(*(future.result() for future in pending))
                             delta = {p: ns-begin[p] for p,ns in cpu(name,pid).items()}
                             used = sum(delta.values())/clients/1e6
-                            if name in splits:
-                                splits[name].record(mode,clients,pid,delta,i>=2)
+                            if queued:
+                                after = queue_profile.sample([pid,*children[name]])
+                                changes = [x-y for x,y in zip(after,before,strict=True)]
+                                trace.record(mode,clients,i>=2,changes)
+                            elif trace:
+                                trace.record(mode,clients,pid,delta,i>=2)
                             if i >= 2:
                                 costs[name].append(used)
                                 elapsed[name].extend(times)
@@ -149,12 +159,12 @@ def build_prior(work, sqlite, instrument):
     return native_audit.compile_and_audit(build, event=True, event_stage=select)
 
 
-def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False):
+def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False, queue=False):
     if native is not None and sha256(native.read_bytes()).hexdigest() != NATIVE:
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        instrument = cpu_split.instrument if split else lambda _: None
+        instrument = queue_profile.instrument if queue else cpu_split.instrument if split else lambda _: None
         def first(entry):
             if split:
                 cpu_split.stage(work/"linux")
@@ -180,9 +190,9 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
                 shutil.copytree(path, directory)
                 leaders = []
                 stderr = None
-                if split:
+                if split or queue:
                     stderr = stack.enter_context(tempfile.TemporaryFile())
-                    splits[name] = cpu_split.Split(stderr)
+                    splits[name] = queue_profile.Queue(stderr) if queue else cpu_split.Split(stderr)
                 port, stats = stack.enter_context(ev.server(
                     binary, b"", count, DEADLINE, cwd=directory, leaders=leaders, stderr=stderr))
                 ports.append((name, port, leaders[0]))
@@ -205,6 +215,11 @@ if __name__ == "__main__":
     split = "--split" in args
     if split:
         args.remove("--split")
+    queue = "--queue" in args
+    if queue:
+        args.remove("--queue")
+        if split or len(os.sched_getaffinity(0)) != 2:
+            raise SystemExit("--queue requires exactly two CPUs and a separate run from --split")
     if "--before-slide" in args:
         args.remove("--before-slide")
         profile_gzip.BASE = profile_gzip.BEFORE_SLIDE
@@ -218,6 +233,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide] [--series] [--split]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide] [--series] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
-         compare=compare, series=series, split=split)
+         compare=compare, series=series, split=split, queue=queue)

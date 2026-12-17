@@ -1872,3 +1872,44 @@ constrained concurrency tradeoff open. Stock DD still used less
 gzip CPU. At -O0 the single-client median regressed in A. Keep the
 earlier C52 edit-profile regression visible. No claim of general
 speedup or release parity follows from this workload.
+
+## C55 — two-CPU DD scheduling and queue traffic
+
+Run C54's restored series with `--before-slide --series --queue` on
+exactly two available logical CPUs in both profiles. Use the same stock
+digest, clients, identity control, balanced cohorts and gzip oracle.
+Repeat with fresh builds. Keep the uninstrumented C54 timings separate.
+The diagnostic injects three monotonic timestamps into staged queue
+records, retains the frame and credit limits, and records completion
+at dequeue before handling. Match the sequence per slot and reject
+unexpected fragments, traces, byte totals or negative deltas. Default
+CI tests parser failures. The required native gate runs the paired trace.
+
+* Require 1080 and 2160 timed frames at one and two clients respectively.
+  Each gzip request must have eight 32768-byte inputs plus finish, and
+  exactly 262358 output bytes including HTTP chunk framing. The entity
+  remains 262284 bytes. Identity must send no encoder frames.
+* Measure Linux schedstat delay and slices, and minor and major faults
+  across the supervisor and four stable worker PIDs per batch. Normalize
+  by requests in the batch. The delay is aggregate runnable time across
+  processes. It can overlap and excludes blocked time. Logical payload
+  volume and faults are proxies. They do not measure physical DRAM traffic.
+* Input includes send, queue wait, dequeue and the owner copy. Work
+  covers the owner frame. Reply includes publication, notification and
+  scheduler dequeue. No change to the 49152-byte fragment bound.
+
+Two local series under concurrent load gave these medians in ms per
+request and two-client p95 values in microseconds per frame.
+
+| Profile | Run | Run delay 1 / 2 clients | Slices at 2 | Input | Work | Reply |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| -O0 | A | .961 / 3.567 | 49.5 | 244 | 1868 | 252 |
+| -O0 | B | 1.152 / 3.924 | 47.5 | 701 | 2016 | 225 |
+| -O2 | A | 1.244 / 3.786 | 48 | 866 | 1499 | 277 |
+| -O2 | B | .622 / 3.607 | 48 | 301 | 1454 | 257 |
+
+All gzip medians were six minor faults and zero major faults. Time
+waiting to run increased in all four series. Keep the C54 two-client
+throughput caveat. Test eliminating redundant payload copies before
+considering more concurrency. These observations alone cannot separate
+CPU placement, memory bandwidth and kernel wakeup contention.

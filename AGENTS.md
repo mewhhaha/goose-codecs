@@ -70,3 +70,8 @@ push directly to main of private mewhhaha/goose-codecs, then compare the remote
 SHA with local HEAD. Preserve the local commit and promptly report a blocked
 push. Never force-push, overwrite others' work, publish private data or
 secrets, or push to DD, Pen or wtime.
+
+Use C55 to separate per-frame queue time, runnable delay and logical
+traffic for the two-CPU workload. Keep ownership local during any copy
+reduction. Preserve the single-credit protocol and compare uninstrumented
+balanced series before attributing throughput to the change.

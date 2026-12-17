@@ -1180,3 +1180,60 @@ Require an empty owner table, no pending or reserved operations at
 shutdown and independent byte checks before and after each reset.
 Production integration still requires DD's full control, shared worker
 and runtime lifecycle. C34 retains its pinned HTTPS producer contract.
+
+## C41 — live DD generation handoff
+
+Use the C32 stock server and Debian reference environment. The Python
+interpreter must report the same SQLite source ID as the pinned Debian
+3.46.1 library. Install tests/requirements.txt in its virtual environment
+and invoke the python3 entry point for the native build audit.
+
+```sh
+uv venv --python /usr/bin/python3 .venv
+uv pip install --python .venv/bin/python3 --only-binary :all: -r tests/requirements.txt
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$opt .venv/bin/python3 integration/test_live_generation.py \
+    ../goose-linux ../goose-sqlite /path/to/stock/dd_server || exit 1
+done
+```
+
+Archive Linux L38 at 0034a48a38a653f3e5aa89b7732d74582fdec384.
+Its read-only route restore still uses dbe93e56. The 17-binding owner
+probe at SQLite 727b2db is a separate Linux test. C34 and C36–C40 keep
+their own pins. Required mode GOOSE_REQUIRE_RESTORED=1 includes C41 and
+fails on missing inputs. Ordinary hosted jobs only check rejection of
+missing arguments.
+
+Run ten alternating stock deployments and rollbacks through L38. Each
+time first abort or interrupt staging and check the old route stays
+public. Hold an old response open after decoding its first chunk,
+activate on the same listener, verify a complete new response and then
+validate the old tail and trailer. Each coding must cross in both
+directions. Require declared coding, incremental visibility and complete
+independent decoding. Retire all former workers. Check unchanged backup
+bytes, bounded mapping and descriptor counts and no inherited listener
+in the four current workers. In a separate run for every coding, confirm
+the old guest entered an infinite loop after sending its first chunk.
+Require exactly one epoch interrupt on the 600 ms drain deadline, an
+incomplete response with no trailer and an available new route.
+
+Local x86-64 observations across both profiles included ten stable samples
+per run and 625–661 ms from activation request through interrupt and join.
+Three fresh launches per side used identical backup bytes and public
+GET /healthz readiness. Alternate launch order. Measure through the first
+independently decoded chunk, then check the whole body. All times below
+are medians in ms. Cold includes launch and the first identity prefix.
+Warm columns measure another request after readiness and the cold request.
+
+| Profile | Side | Ready | Cold | Identity | gzip | deflate | br | zstd |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| -O0 | Native | 459.89 | 474.32 | 0.72 | 1.49 | 0.77 | 1.05 | 2.80 |
+| -O0 | Stock | 408.40 | 643.58 | 17.62 | 12.84 | 13.54 | 12.45 | 12.46 |
+| -O2 | Native | 310.05 | 320.91 | 0.55 | 2.08 | 0.98 | 1.15 | 3.06 |
+| -O2 | Stock | 438.36 | 679.88 | 12.74 | 14.26 | 13.14 | 13.24 | 13.43 |
+
+Small local samples on a warm filesystem, with profiles on separate
+CPU pairs. Stock runs more services. No latency or release guarantee.
+Only the staged native public loop runs on the candidate. Publication
+still needs transactional DD control-plane integration, recovery from
+committed IDs and full SQL behavior before replacement is safe.

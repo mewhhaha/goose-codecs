@@ -168,3 +168,9 @@ and [restart comparison](integration/bench_native_restored.py) with
 the same three arguments as C32. C37–C40 in [SPEC.md](SPEC.md)
 cover negotiated streaming, cancellation during JavaScript execution
 and rejection of stale encoder replies. These remain opt-in paired tests.
+
+[C41](SPEC.md#c41--live-dd-generation-handoff) tests negotiated streams
+across live activation, rollback and bounded retirement on one listener.
+The [paired harness](integration/test_live_generation.py) requires both
+private siblings and a pinned stock DD server. The stock control plane
+publishes disposable snapshots. The staged native server only reads them.

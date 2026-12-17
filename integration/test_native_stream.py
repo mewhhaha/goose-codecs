@@ -13,9 +13,9 @@ from worker_host import archive_linux
 NATIVE = "c9bf7c263cd6fcb88248c93b89560baeebe230a5"
 
 
-def build_native(work, checkout, *, instrument, sqlite=None):
+def build_native(work, checkout, *, instrument, sqlite=None, revision=NATIVE):
     prerequisites(checkout)
-    linux = archive_linux(work, checkout, NATIVE)
+    linux = archive_linux(work, checkout, revision)
     sys.path.insert(0, str(linux / "integration"))
     import test_event as ev
     import native_audit

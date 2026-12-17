@@ -1,0 +1,50 @@
+diff --git a/src/codecs/deflate.goose b/src/codecs/deflate.goose
+index db325aa..745d7e5 100644
+--- a/src/codecs/deflate.goose
++++ b/src/codecs/deflate.goose
+@@ -150,3 +150,3 @@ struct Deflate {
+     head: i32[32768],
+-    prev: i32[32768],
++    prev: u16[32768],
+     window: u8[65536],
+@@ -163,3 +163,3 @@ fn deflate_writer(level: i64) -> Deflate {
+         total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
+-        dict: [], chain_base: 0, recent: [0; 262144], head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
++        dict: [], chain_base: 0, recent: [0; 262144], head: [-1; 32768], prev: [0; 32768], window: [0; 65536],
+     };
+@@ -260,3 +260,3 @@ fn df_insert(w: Deflate&, p: i64) -> i64 {
+     let old = w.head[h] as i64;
+-    w.prev[p & (DF_WSIZE - 1)] = old as! i32;
++    w.prev[p & (DF_WSIZE - 1)] = min(65535,p + w.chain_base - old) as! u16;
+     w.head[h] = (p + w.chain_base) as! i32;
+@@ -294,3 +294,3 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
+         }
+-        let next = (w.prev[cur & (DF_WSIZE - 1)] as i64) - w.chain_base;
++        let next = cur - w.prev[cur & (DF_WSIZE - 1)];
+         chain--;
+@@ -319,6 +319,2 @@ fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
+             }
+-            for k in DF_WSIZE {
+-                let v = w.prev[k] - w.chain_base;
+-                w.prev[k] = if v < 0 { DF_NIL } else { v as! i32 };
+-            }
+             w.chain_base = 0;
+@@ -366,3 +362,3 @@ inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64
+             left--;
+-            cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
++            cur -= w.prev[cur & (DF_WSIZE - 1)];
+             if left == 0 { break; }
+@@ -371,3 +367,3 @@ inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64
+     }
+-    w.prev[pos & (DF_WSIZE - 1)] = head;
++    w.prev[pos & (DF_WSIZE - 1)] = min(65535,pos + base - head) as! u16;
+     w.head[hash] = (pos + base) as! i32;
+diff --git a/src/codecs/stream.goose b/src/codecs/stream.goose
+index 8744a28..e1be0e9 100644
+--- a/src/codecs/stream.goose
++++ b/src/codecs/stream.goose
+@@ -83,3 +83,3 @@ fn restart_http(e: Encoder&, kind: i64) {
+     e.writer.tokens = [0; 16384];
+-    e.writer.prev = [-1; 32768];
++    e.writer.prev = [0; 32768];
+     e.kind = kind;

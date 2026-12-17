@@ -9,6 +9,9 @@ import codecs.zstd;
 
 root struct Owner {
     kind: i64[8] = [0;8],
+    // Route IDs rotate even at concurrency one. Map live DEFLATE routes
+    // onto dense writers, so retained storage follows peak concurrency.
+    writer: i64[8] = [-1;8],
     def: Encoder[>..] = [],
     br: Brotli[>..] = [],
     zs: Zstd[>..] = [],
@@ -25,15 +28,24 @@ fn encoder_new(s: Owner&, i: i64, kind: i64) -> bool {
         if i >= s.zs.len { s.zs.resize(i+1,zstd()); }
         else { s.zs[i] = zstd(); }
     } else {
-        if i >= s.def.len { s.def.resize(i+1,encoder(kind)); }
-        else { restart_http(s.def[i],kind); }
+        var busy: bool[8] = [false;8];
+        for index in s.writer {
+            if index >= 0 { busy[index] = true; }
+        }
+        var index = 0;
+        while busy[index] { index++; }
+        // One of the eight routes is free, so a writer always exists
+        // or can be appended. No live stream ever changes its index.
+        if index == s.def.len { s.def.push(encoder(kind)); }
+        else { restart_http(s.def[index],kind); }
+        s.writer[i] = index;
     }
     s.kind[i] = kind;
     return true;
 }
 
 fn encoder_drop(s: Owner&, i: i64) {
-    if i >= 0 && i < s.kind.len { s.kind[i] = 0; }
+    if i >= 0 && i < s.kind.len { s.kind[i] = 0; s.writer[i] = -1; }
 }
 
 // As in DD, a short output or other failure terminates the stream.
@@ -43,7 +55,7 @@ fn encoder_write(s: Owner&, i: i64, input: const u8[:], output: u8[:], final: bo
     var n: i64 = -1;
     if s.kind[i] == BR { n = write_chunk(s.br[i],input,output,final); }
     else if s.kind[i] == ZSTD { n = write_chunk(s.zs[i],input,output,final); }
-    else { n = write_chunk(s.def[i],input,output,final); }
+    else { n = write_chunk(s.def[s.writer[i]],input,output,final); }
     if final || n < 0 { encoder_drop(s,i); }
     return n;
 }
@@ -64,7 +76,7 @@ fn encoder_write_owned(s: Owner&, i: i64, input: const u8[:], out: u8[>..]&, lim
     var rc: i64 = -1;
     if s.kind[i] == BR { rc = emit_piece(s.br[i],input,out,true,final); }
     else if s.kind[i] == ZSTD { rc = emit_piece(s.zs[i],input,out,true,final); }
-    else { rc = emit_piece(s.def[i],input,out,true,final); }
+    else { rc = emit_piece(s.def[s.writer[i]],input,out,true,final); }
     if final || rc != 0 || out.len > limit { encoder_drop(s,i); }
     if rc != 0 || out.len > limit { out.clear(); return if rc != 0 { rc } else { -1 }; }
     return out.len;

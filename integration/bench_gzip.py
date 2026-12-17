@@ -4,6 +4,7 @@ from contextlib import contextmanager, ExitStack
 from hashlib import sha256
 import math
 import os
+import random
 from pathlib import Path
 import shutil
 from statistics import median
@@ -59,7 +60,7 @@ def reference(work, native, snapshot):
         yield [("stock", port, pid)]
 
 
-def measure(ev, ports, cohorts, rounds, splits, single):
+def measure(ev, ports, cohorts, rounds, splits, single, payload):
     children = {name: workers(pid) for name, _, pid in ports}
     assert all(len(pids) == (0 if name == "stock" else 3 if single and name == "restored" else 4) for name,pids in children.items())
 
@@ -68,28 +69,32 @@ def measure(ev, ports, cohorts, rounds, splits, single):
 
     def sample(port, mode, wire):
         start = time.perf_counter_ns()
-        with ev.request(port, "bulk", mode, ev.BLOCK) as sock, ev.response(sock) as r:
+        with ev.request(port, "bulk", mode, payload) as sock, ev.response(sock) as r:
             assert r.chunked and r.getheader("Content-Encoding", "identity") == mode
             data = r.read()
             end = time.perf_counter_ns()
         assert data == wire
-        assert (zlib.decompress(data, 31) if mode == "gzip" else data) == ev.BLOCK*8
+        assert (zlib.decompress(data, 31) if mode == "gzip" else data) == payload*8
         return (end-start)/1e6, end
 
-    assert ev.BLOCK == profile_gzip.BLOCK
+    z = zlib.compressobj(2,zlib.DEFLATED,31)
+    oracle = b"".join(z.compress(payload)+z.flush(zlib.Z_SYNC_FLUSH) for _ in range(8))+z.flush()
+    wire_gzip = oracle[:9]+b"\xff"+oracle[10:]
+    if payload == profile_gzip.BLOCK:
+        assert wire_gzip==profile_gzip.expected() and sha256(oracle).hexdigest()==profile_gzip.STOCK
     for _, port, _ in ports:
         assert ev.read(port, "ok") == b"first-version"
     samples = {}
     for cohort in range(cohorts):
         for clients in (1, 2):
             with ThreadPoolExecutor(clients) as pool:
-                for mode, wire in (("identity", ev.BLOCK*8), ("gzip", profile_gzip.expected())):
+                for mode, wire in (("identity", payload*8), ("gzip", wire_gzip)):
                     expected = {name: wire for name, _, _ in ports}
                     if mode == "gzip" and "stock" in expected:
-                        expected["stock"] = wire[:9]+b"\x03"+wire[10:]
-                        assert sha256(expected["stock"]).hexdigest() == profile_gzip.STOCK
+                        expected["stock"] = oracle
                     costs = {name: [] for name in expected}
                     elapsed = {name: [] for name in expected}
+                    cpu_ns = {name: 0 for name in expected}
                     batch_ns = {name: 0 for name in expected}
                     for i in range(rounds+2):
                         # Balance position across all servers, including the middle.
@@ -112,11 +117,18 @@ def measure(ev, ports, cohorts, rounds, splits, single):
                             elif trace:
                                 trace.record(mode,clients,pid,delta,i>=2)
                             if i >= 2:
+                                cpu_ns[name] += sum(delta.values())
                                 costs[name].append(used)
                                 elapsed[name].extend(times)
                                 batch_ns[name] += max(ends)-start
                     for name, _, pid in ports:
                         assert workers(pid) == children[name]
+                        pids = [pid, *children[name]]
+                        peak = sum(int(line.split()[1]) for p in pids for line in
+                                   Path(f"/proc/{p}/status").read_text().splitlines() if line.startswith("VmHWM:"))
+                        assert peak > 0
+                        print("resources", cohort+1, name, mode, clients, cpu_ns[name], peak,
+                              Path(f"/proc/{pid}/exe").stat().st_size)
                         durations = sorted(elapsed[name])
                         tail = durations[math.ceil(.95*len(durations))-1]
                         samples.setdefault((name,mode,clients), []).append(
@@ -175,7 +187,7 @@ def build_prior(work, sqlite, instrument, single):
     return native_audit.compile_and_audit(build, event=True, event_stage=select)
 
 
-def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False, queue=False, single=False):
+def main(linux, sqlite, stock, native=None, *, compare=False, series=False, split=False, queue=False, single=False, resources=False):
     if native is not None and sha256(native.read_bytes()).hexdigest() != NATIVE:
         raise SystemExit("unexpected B12 native stock DD digest")
     with tempfile.TemporaryDirectory() as tmp:
@@ -196,10 +208,15 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
             print("::notice::Prior DD revision NOT RUN. Use --compare with git history.")
         snapshots(ev, work/"native/fixture/server", stock, work)
         path = work/"first-version"
-        # Count two sentinels and two warmups per mode/client combination.
+        # One sentinel per trial, one at the end and two warmups per group.
         # Each series cohort measures eight full rotations of three servers.
         cohorts, rounds = (5,24) if series else (1,ROUNDS)
-        count = cohorts*(rounds+2)*6 + 2
+        assert ev.BLOCK==profile_gzip.BLOCK
+        cases = [("A",ev.BLOCK)]
+        if resources:
+            cases.extend([("B",ev.BLOCK),("C",ev.BLOCK),("short",random.Random(43).randbytes(32767)),
+                          ("other",random.Random(44).randbytes(32768))])
+        count = (cohorts*(rounds+2)*6 + 1)*len(cases) + 1
         results = []
         with reference(work, native, path/"control.db") as other, ExitStack() as stack:
             ports = []
@@ -216,7 +233,9 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
                     binary, b"", count, DEADLINE, cwd=directory, leaders=leaders, stderr=stderr))
                 ports.append((name, port, leaders[0]))
                 results.append(stats)
-            measure(ev, ports + other, cohorts, rounds, splits, single)
+            for case,payload in cases:
+                print("trial",case,len(payload),sha256(payload).hexdigest(),flush=True)
+                measure(ev, ports + other, cohorts, rounds, splits, single, payload)
             for name, split_run in splits.items():
                 split_run.report(name)
             # Keep every worker alive through its last CPU sample.
@@ -225,12 +244,17 @@ def main(linux, sqlite, stock, native=None, *, compare=False, series=False, spli
         for stats in results:
             record, = stats
             assert record.parallel >= 2 and not record.cancelled
-            assert record.served == count and record.started == count-2
+            assert record.served == count and record.started == count-len(cases)-1
             assert record.emitted == 8*record.started
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    resources = "--resources" in args
+    if resources:
+        args.remove("--resources")
+        if not {"--series","--c60"}.issubset(args) or set(args)&{"--split","--queue"}:
+            raise SystemExit("--resources requires --series --c60 without profiling")
     if "--c60" in args:
         if set(args) & {"--compare", "--before-filter", "--before-slide", "--single", "--c59"}:
             raise SystemExit("choose one baseline")
@@ -276,6 +300,6 @@ if __name__ == "__main__":
         if not compare or len(args) != 5:
             raise SystemExit("--series requires --compare and --native-stock")
     if not __debug__ or not (len(args) == 3 or (len(args) == 5 and args[3] == "--native-stock")):
-        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--c60|--single] [--series] [--split|--queue]")
+        raise SystemExit("REQUIRED usage: python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server [--native-stock /path/to/native/dd_server] [--compare|--before-slide|--before-filter|--c59|--c60|--single] [--series] [--resources] [--split|--queue]")
     main(*(Path(p).resolve() for p in args[:3]), native=Path(args[4]).resolve() if len(args) == 5 else None,
-         compare=compare, series=series, split=split, queue=queue, single=single)
+         compare=compare, series=series, split=split, queue=queue, single=single, resources=resources)

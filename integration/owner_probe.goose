@@ -68,6 +68,47 @@ fn saturated(fd: i64) {
     }
 }
 
+// Sparse routing is independent of writer ownership. Keep a live gzip
+// stream in a high slot through drop, error and reuse of a second slot.
+fn sparse_writers(raw: const u8[:]) {
+    var state = codecs::Owner {};
+    var control = codecs::Owner {};
+    var a: u8[>..] = [];
+    var b: u8[>..] = [];
+    var other: u8[>..] = [];
+    for i in [7,3,6,1,5,0,4,2] {
+        assert(codecs::encoder_new(state,i,3));
+        assert(state.def.len == 1 && state.writer[i] == 0);
+        codecs::encoder_drop(state,i);
+    }
+    assert(codecs::encoder_new(state,7,3));
+    assert(codecs::encoder_new(control,0,3));
+    for i in 7 {
+        let start = 32768*i;
+        let part = raw[start..start+32768];
+        assert(codecs::encoder_new(state,i,4));
+        assert(state.def.len == 2 && state.writer[i] == 1);
+        assert(!codecs::encoder_new(state,i,3));
+        assert(codecs::encoder_write_owned(state,7,part,a,400000,i == 6) >= 0);
+        assert(codecs::encoder_write_owned(control,0,part,b,400000,i == 6) >= 0);
+        assert(a[..] == b[..]);
+        if i%2 == 0 {
+            assert(codecs::encoder_write_owned(state,i,part,other,1,false) < 0);
+        } else {
+            assert(codecs::encoder_write_owned(state,i,part,other,400000,false) > 0);
+            codecs::encoder_drop(state,i);
+        }
+        assert(state.writer[i] < 0);
+    }
+    assert(state.writer[7] < 0);
+    for i in 8 { assert(codecs::encoder_new(state,i,3)); }
+    assert(state.def.len == 8);
+    for i in 8 {
+        assert(state.writer[i] == i);
+        codecs::encoder_drop(state,i);
+    }
+}
+
 fn main() {
     let fd = completion::descriptor();
     assert(fd >= 0);
@@ -76,6 +117,7 @@ fn main() {
     while read_stdin(raw,1048576) {}
     assert(raw.len == 270123);
     compare_outputs(raw);
+    sparse_writers(raw);
     saturated(fd);
     for kind in 1..5 {
         var job = EncodeJob { sid: 12, slot: ENCODE_JS_PART, conn: 1, handle: 77, codec: kind, .. };

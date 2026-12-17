@@ -2352,3 +2352,90 @@ the ordinary package and staged DD and Pen components. The paired
 owner and HTTP experiments ran separately. Default jobs do not qualify
 all private gates. Hosted jobs remain subject to the account billing
 block.
+
+## C63 — Rejected history and filter experiments
+
+Use C60 at 578d707622995b8b4593ae70a1faaecf3dc60570 and the pinned
+B12 oracles. In a disposable checkout, apply [C63.diff](docs/experiments/C63.diff)
+to the C62 sources (8cd74e801d18449d0210906113cacefdca30bb5d).
+It stores a saturated 16-bit backwards distance in place of each
+32-bit chain pointer. Distances beyond the 32,506-byte search window
+are already unusable. This saves 65,536 bytes per writer but adds an
+operation to every insertion. The retained writer still uses 32 bits.
+
+Use this revision's integration/bench_gzip.py with the C60 instructions,
+replacing --c59 with --c60 and using CPUs 0,1 in both profiles.
+[C63.tsv](C63.tsv) includes all three fresh runs per profile. Over 720
+two-client B12 responses, CPU ms/request for trial / C60 / native stock
+were 14.001 / 12.623 / 9.976 fast and 8.575 / 8.098 / 9.371 release.
+Aggregate rates fell from C60's 114.41 to 99.55 fast and from 156.66
+to 151.89 release. This tradeoff did not justify adoption.
+
+Separately, change the 262144-entry byte table and mask in C60's
+deflate.goose to 2^k and 2^k-1, leaving the full chain unchanged.
+Run tests/profile_gzip.py --c60 with each configuration. At 17, 16
+and 15 bits, exact-wire median time over 65 trials rose to 3.868,
+4.668 and 5.327 ms fast (controls 3.304, 3.137 and 3.132) and to
+3.196, 4.005 and 4.893 ms release (2.595, 2.568 and 2.643).
+Keep the 18-bit filter. These are isolated writer timings.
+
+## C64 — Reuse idle DEFLATE writers
+
+Route IDs rotate with each response. Indexing the DEFLATE vector by
+route therefore initialized eight writers per owner even with only
+one active stream. Assign each newly admitted gzip or zlib route the
+lowest available writer. Grow only when all existing writers are live.
+Release the index on completion, rejection or drop. Reinitialize before
+reuse through the same HTTP reset. Never move a live stream to a different
+index or share one writer between routes. The two owners and their
+eight-route limits, compression settings and packet flow remain unchanged.
+
+The mapping costs 64 bytes per owner. The backing vector's logical
+length follows peak concurrent DEFLATE streams in that owner. Vector
+capacity and allocator retention are separate. A single writer's size
+and the worst case of 16 simultaneous writers remain unchanged. The
+owner probe checks sparse rotation, interleaved gzip and zlib, failed
+short writes, duplicate admissions, drops, reuse and all eight leases.
+Brotli and Zstandard retain their original placement.
+
+### C64 reproduction
+
+Use full git history, C60 locked stock builds, sibling prerequisites
+and the same native Scriptw DD fixture as C60. Keep the two CPUs fixed
+within each comparison. Run both profiles concurrently for paired runs
+or one at a time for serial runs. All arms in a given trial share the
+same control backup and request bytes on this AMD EPYC 9V74 host.
+
+```bash
+export GOOSEW_DAEMON=0
+for opt in -O0 -O2; do
+  export GOOSE_OPT=$opt
+  cpus=0,1
+  if [ "$opt" = -O2 ]; then cpus=2,3; fi
+  python3 tests/test_stream.py || exit 1
+  python3 integration/test_owner.py ../goose-linux || exit 1
+  taskset -c "$cpus" python3 integration/bench_gzip.py ../goose-linux ../goose-sqlite \
+    "$STOCK_DD" --native-stock "$NATIVE_STOCK" --series --c60 --resources || exit 1
+done
+```
+
+[C64.tsv](C64.tsv) uses restored for the candidate, 578d707 for the
+C60 library and adapter, and stock for the native DD oracle. The stock
+server SHA256 is 66bd5d60e745894054f29821fa8703803c3e8af39f1d7f07f248a19c0edfb619.
+Each server handles 3,906 requests including warmups and sentinels.
+A, B and C repeat the original seed 42 input on the same servers.
+Short and other use Random(43).randbytes(32767) and
+Random(44).randbytes(32768). Repeat the posted bytes eight times,
+flush on each piece and finish. Check every identity and gzip response,
+including a level-two stock zlib wire oracle and independent inflation.
+The gzip OS byte is the only expected difference. No structural changes
+to the output or relaxation of byte checks.
+
+Each two-client row pools five groups of 48 checked responses in balanced
+server order. Total CPU sums process-clock deltas over measured batches,
+including four staged descendants or all stock threads. Maximum summed
+VmHWM is a conservative lifetime high-water bound at cohort ends.
+Shared pages count repeatedly and peaks may occur at different times.
+Compare within one run. This cannot measure unique physical memory or
+attribute an entire server's RSS to a single writer. The two client
+clock measurements use the same end-of-response criterion as C60.

@@ -52,3 +52,14 @@ jobs:
       - run: .venv/bin/python integration/test_pen.py
       - name: Record private compatibility gate
         run: echo '::notice::C15 NOT RUN here. Requires a separate private goose-https checkout. See SPEC.md.'
+      - name: Check restored stream prerequisites
+        env:
+          GOOSE_REQUIRE_RESTORED: ${{ vars.GOOSE_REQUIRE_RESTORED || '0' }}
+        run: |
+          if .venv/bin/python integration/test_restored.py >restored.log 2>&1; then exit 1; fi
+          grep -F "REQUIRED usage" restored.log
+          case "$GOOSE_REQUIRE_RESTORED" in
+            0) echo '::notice::C32 NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
+            1) .venv/bin/python integration/test_restored.py "${GOOSE_LINUX:?private host required}" "${GOOSE_SQLITE:?private SQLite required}" "${GOOSE_STOCK_DD:?stock server required}" ;;
+            *) exit 1 ;;
+          esac

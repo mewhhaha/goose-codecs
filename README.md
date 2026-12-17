@@ -145,3 +145,7 @@ With the pinned private goose-linux checkout,
 `python3 integration/test_guest_stream.py --required ../goose-linux`
 exercises the DD poll loop, real suspended JS guest, lane-owned encoders,
 slow sockets, resets and concurrent timeouts. See C29 in SPEC.md.
+
+The [restored stream test](integration/test_restored.py) combines stock DD
+activation and rollback with direct SQLite snapshot restore and all five
+negotiated modes. See C32 in SPEC.md for its three required inputs.

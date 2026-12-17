@@ -461,7 +461,7 @@ Audit both builds and artifacts using tests/audit.py.
 ### C24. Two process workers and cancellation
 
 With a separate private goose-linux clone containing
-`1b998458e083cc5abfe3baeea3fb8b2853c89b34`, run from this repo:
+`3d2a742e0afb2fb75d0a230410420bb6f2d08376`, run from this repo:
 
 ```sh
 for opt in -O0 -O2; do
@@ -804,3 +804,43 @@ against 326 ms. These timings on shared CPUs show no latency win.
 Keep the bounded history and investigate the common Scriptw path before
 increasing per-request workspace. This does not close C27's size gap
 for repeated data separated by more than the configured history.
+
+### C32. Negotiated streams after stock activation and rollback
+
+Use C29 and C30 prerequisites plus read-only local access to goose-sqlite
+at dbe93e56f897e47c2c8084ce982a833032fb070b. The Linux pin in C24
+supplies the L26 control fixture. Run both profiles, for example
+
+```sh
+for opt in -O0 -O2; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$opt python3 integration/test_restored.py ../goose-linux ../goose-sqlite /path/to/stock/dd_server || exit 1
+done
+```
+
+Use the exact C27 SHA-verified stock server. Run the stock control
+requests and backup API in a separate process with the hash-pinned
+SQLite oracle. Check that the active version changes on rollback with
+both history rows retained. Launch an audited direct host from each
+isolated backup using the L25 reader and the same C29 asynchronous
+stream worker selector. The only data passed to the candidate is the
+closed control snapshot. Verify the routed version, a hidden worker,
+incremental visibility and complete decoding of all five representations.
+Also block a Zstandard client while another fetch progresses, interrupt
+a gzip producer after output and reset a Brotli socket. Require queue
+and socket cleanup, and unchanged database bytes. No private control
+requests reach the candidate. Live publication remains outside this gate.
+
+The single-repository CI checks missing arguments and reports C32
+as omitted. On a runner provisioned with paths GOOSE_LINUX, GOOSE_SQLITE
+and GOOSE_STOCK_DD, setting GOOSE_REQUIRE_RESTORED=1 as a repository
+variable makes C32 required. CLI invocation always requires all three
+paths. Wrong pins, missing dependencies or disabled assertions fail.
+No secrets or additional workflow permissions are used.
+
+Local -O0 and -O2 runs each served 11 requests from each of two
+snapshots, with two short-write waits and one cancelled writer per
+restart. The largest pending socket remainder was 12,305 bytes. The
+cold audited builds took 9.57 and 16.29 seconds. The optimized binary
+used 21,051,271 bytes of direct Wasm and a 55,068,775 byte static ELF.
+Those results cover a trusted offline backup with the constrained
+L25 configuration and the interpreted guest path.

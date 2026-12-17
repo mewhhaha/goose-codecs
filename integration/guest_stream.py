@@ -4,7 +4,7 @@ from consumer import DD, ROOT, install_codecs
 from worker_host import archive_linux
 
 
-def stage(work, checkout):
+def stage(work, checkout, *, sqlite=None):
     linux = archive_linux(work, checkout)
     sys.path.insert(0, str(linux / "integration"))
     import test_event as ev
@@ -40,7 +40,12 @@ def stage(work, checkout):
         s = replace(s, "fn pump_fetches() {", "fn pump_fetches() {\n    pump_encodings();")
         return s + pool + (ROOT / "integration/stream_pool.goose").read_text()
 
-    entry = server(src, ev.LOADER, codecs=scheduler)
+    if sqlite is None:
+        entry = server(src, ev.LOADER, codecs=scheduler)
+    else:
+        import test_routes
+        test_routes.install_sqlite(src, sqlite)
+        entry = test_routes.build(src, codecs=scheduler)
     text = replace(entry.read_text(), "    init_fetches();", "    init_fetches();\n    start_pool();")
     entry.write_text(replace(text, "    script_shutdown();", "    stop_pool();\n    script_shutdown();"))
     return ev, entry, ev.javascript(work)

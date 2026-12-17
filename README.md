@@ -53,6 +53,24 @@ probe](SPEC.md#c61--shared-chain-probe-trial-rejected) improved the
 isolated fast encoder but lost two release runs to stock. Its [six
 trials](C61.tsv) remain separate. The library retains C60.
 
+<details>
+<summary>C62 · Fast-build improvement and its compiler cost</summary>
+
+With two clients the fast experiment served **146.08 requests/s**,
+compared with 128.31 for C60 and 148.66 for stock DD. Fast p95 improved over C60
+in every run but still lost to stock. Its ELF grew from 20.3 to
+56.1 MB. Release C60 served 167.31 vs 163.51 for the experiment and
+147.85 for stock, winning on throughput and p95 against stock in
+every paired run. These are fresh comparisons, separate from the
+original C60 measurements. The experiment remains outside the package.
+
+![Two-client gzip p95, trial / C60 / stock DD in milliseconds. -O0 · Run A 15.925 / 20.351 / 15.577. -O0 · Run B 18.886 / 22.523 / 17.289. -O0 · Run C 15.111 / 16.979 / 14.495. -O2 · Run A 15.124 / 13.542 / 15.708. -O2 · Run B 13.867 / 13.503 / 15.32. -O2 · Run C 15.191 / 16.69 / 17.468.](docs/benchmarks/dd-gzip-compiler.svg)
+
+Use the [paired controls and compiler handoff](SPEC.md#c62-results-and-compiler-handoff)
+and [raw numbers](C62.tsv) to reproduce this eight-flush workload.
+
+</details>
+
 #### C59 · Previous comparison
 
 **Release beat native stock DD on throughput with one and two clients

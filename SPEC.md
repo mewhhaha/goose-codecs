@@ -2296,3 +2296,59 @@ ordinary builds passed all 18 stream tests in both profiles. The trial
 also passed the paired owner checks and produced the same 262284 gzip
 bytes as C60 for each measured HTTP response. Native stock differs
 only in the OS byte. Only one baseline selector may be supplied.
+
+### C62 results and compiler handoff
+
+Reproduce at `9bc192d041fb5292865db0cfaeeec90657e0b04c`. In
+[C62.tsv](C62.tsv), restored means the trial, 578d707 is the intact
+C60 build and stock is native stock DD. The raw series contain both
+identity and gzip, one and two clients, CPU and wall results, exact
+lengths and hashes. The table shows two-client gzip **trial / C60 /
+stock DD**, 240 responses per arm in each row. Shared EPYC 9V74, CPUs
+0,1 for fast and 2,3 for release. Local builds and tests overlapped
+some series. Treat the 0.001 request/s difference in fast B as a tie.
+
+| Build | Run | p50 (ms) | p95 (ms) | Requests/s |
+|---|---|---:|---:|---:|
+| `-O0` | A | 13.048 / 14.987 / 11.87 | 15.925 / 20.351 / 15.577 | 145.289 / 123.591 / 156.491 |
+| `-O0` | B | 13.5 / 15.396 / 12.16 | 18.886 / 22.523 / 17.289 | 132.88 / 122.965 / 132.879 |
+| `-O0` | C | 10.645 / 12.173 / 10.597 | 15.111 / 16.979 / 14.495 | 163.172 / 139.714 / 159.642 |
+| `-O2` | A | 10.8 / 10.729 / 11.631 | 15.124 / 13.542 / 15.708 | 162.168 / 172.726 / 153.544 |
+| `-O2` | B | 10.626 / 10.725 / 11.668 | 13.867 / 13.503 / 15.32 | 173.38 / 174.901 / 158.924 |
+| `-O2` | C | 11.597 / 11.674 / 12.274 | 15.191 / 16.69 / 17.468 | 155.911 / 155.668 / 133.576 |
+
+The trial used a compiler-checked leaf for the 18-bit filter read.
+The pinned [inliner](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-2/selfhost/optimizer.goose#L1276-L1282)
+normally refuses fast-mode inlining without a checked function. The
+[program-level switch](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-2/selfhost/optimizer.goose#L4431)
+changes eligibility across the build. Bounds still require a compiler
+proof. A rejection fails the build. The difference cannot be attributed
+to this one table read alone.
+
+The isolated profile on CPU 4 improved fast match and token work in
+55 of 65 pairs (median 2.847 vs 3.290 ms) and total time in 54 (3.638
+vs 3.917 ms). Release won only 29 and 31 pairs, at 2.032 vs 2.048 ms
+and 2.580 vs 2.556 ms respectively. The 32 MiB live gzip process peaked
+at 3916 KiB fast and 4616 KiB release. No stream state or budget changed.
+
+| Direct DD build | Wasm bytes | ELF bytes | Traced cold build seconds A / B / C |
+|---|---:|---:|---:|
+| Fast C60 | 8568278 | 20281068 | 12.909 / 11.784 / 11.513 |
+| Fast trial | 22742203 | 56095516 | 25.176 / 27.016 / 25.631 |
+| Release C60 | 22908810 | 58927068 | 27.458 / 26.959 / 27.267 |
+| Release trial | 21937132 | 56303484 | 27.718 / 30.261 / 27.824 |
+
+Keep the ordinary source at C60. The trial improved fast two-client
+throughput 13.8% but still trailed stock at p95 in every run. The fast
+ELF grew 2.77 times and median cold build time more than doubled. Both
+release arms beat stock on throughput and p95 in every run. Against C60
+the trial lost twice on both measures. A durable fast-path change needs
+a scoped inlining decision from goose-to-wasm, followed by the same
+build-size, memory, exact-output and HTTP comparison. No compiler or
+consumer changes are part of this trial.
+
+Both clean local default workflow replays at 9bc192d passed, including
+the ordinary package and staged DD and Pen components. The paired
+owner and HTTP experiments ran separately. Default jobs do not qualify
+all private gates. Hosted jobs remain subject to the account billing
+block.

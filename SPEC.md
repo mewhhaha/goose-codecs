@@ -1197,10 +1197,10 @@ for opt in -O0 -O2; do
 done
 ```
 
-Archive Linux b89d44f5115be9ab2d67db4a2fb56e06c7140583 for C41–C43.
+Archive Linux b89d44f5115be9ab2d67db4a2fb56e06c7140583 for C41, C42 and C44.
 Its read-only route restore still uses dbe93e56. The 17-binding owner
 probe at SQLite 727b2db has been superseded by the separate Linux
-22-binding owner gate at bb70d67. C34 and C36–C40 keep
+22-binding owner gate at 2bb7bbe. C34 and C36–C40 keep
 their own pins. Required mode GOOSE_REQUIRE_RESTORED=1 includes C41 and
 fails on missing inputs. Ordinary hosted jobs only check rejection of
 missing arguments.
@@ -1267,9 +1267,11 @@ No claim of complete DD persistence or shared-thread support.
 Use the C41 environment and arguments with
 `integration/test_control_stream.py`. GOOSE_REQUIRE_RESTORED=1 requires
 this test too. Both private checkouts must contain the exact commits,
-including SQLite bb70d672885bd55ceb5158ea346c1ce320812e31. Linux L43
+including SQLite 2bb7bbe4db518ec5ca0e2b5360866fad23d6e736 and Linux
+bac5862c720f3a24420dce482e60d14d148af456. Linux L43
 audits the separate memory64 control owner and the staged DD public loop.
-Stock DD provisions the disposable bounded database and initial version.
+Goose creates control.db and its first public version in an empty directory.
+Stock DD reopens committed versions. Goose reinitializes WAL sidecars.
 Use real Goose SQL for the subsequent deployment, busy-reader commit,
 interrupted checkpoint, recovery and rollback. Validate IDs, all nine
 restore fields, stock reader snapshots and integrity before trusting the

@@ -9,7 +9,8 @@ import tempfile
 import test_live_generation as live
 from test_native_stream import build_native
 
-OWNER = "bb70d672885bd55ceb5158ea346c1ce320812e31"
+HOST = "bac5862c720f3a24420dce482e60d14d148af456"
+OWNER = "2bb7bbe4db518ec5ca0e2b5360866fad23d6e736"
 
 
 def install(entry):
@@ -46,7 +47,7 @@ def verify(linux, server, control, oracle):
 def main(checkout, sqlite, oracle, release):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        ev, server, _ = build_native(work,checkout,instrument=install,revision=live.LIVE,committed=True)
+        ev, server, _ = build_native(work,checkout,instrument=install,revision=HOST,committed=True)
         linux = ev.dd.ROOT
         import test_control_owner as owner
         if owner.sql_registration.OWNER != OWNER:

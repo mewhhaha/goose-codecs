@@ -755,18 +755,6 @@ fn seq_bits(e: ZstdEncoder&, tl: Fse&, to: Fse&, tm: Fse&) -> i64 {
     return n;
 }
 
-// Sequence i's extra bits: its literal length's, match length's, and
-// offset's, and how many of each.
-inline fn seq_extra(e: ZstdEncoder&, i: i64) -> u64, i64, u64, i64, u64, i64 {
-    let s = e.seqs[i];
-    let lc = e.llc[i] as i64;
-    let mc = e.mlc[i] as i64;
-    let oc = e.ofc[i] as i64;
-    return (s & 0xFFFFF) - LL_BASE[lc] as! u64, LL_BITS[lc],
-           ((s >> 20) & 0xFFFFF) - ML_BASE[mc] as! u64, ML_BITS[mc],
-           (s >> 40) - (1 << oc) as! u64, oc;
-}
-
 // The sequences' bitstream (§3.1.1.3.2.1.2), which a decoder reads from its
 // end: so it's written from the last sequence to the first. Each sequence
 // writes the states its decoder moves on by, offset's first, then its extra
@@ -783,7 +771,18 @@ fn put_seqs(e: ZstdEncoder&, out: u8[>..]&, tl: Fse&, to: Fse&, tm: Fse&) {
     var sl = fse_first(tl, e.llc[i]);
     var so = fse_first(to, e.ofc[i]);
     var sm = fse_first(tm, e.mlc[i]);
-    let lx, ln, mx, mn, ox, on = seq_extra(e, i);
+    // Compute extra bits directly here (not via a multi-return `inline fn`)
+    // so `goosew -O2` thread-spawn global analysis always retains `ML_BASE`.
+    let s0 = e.seqs[i];
+    let lc0 = e.llc[i] as i64;
+    let mc0 = e.mlc[i] as i64;
+    let oc0 = e.ofc[i] as i64;
+    let lx = (s0 & 0xFFFFF) - LL_BASE[lc0] as! u64;
+    let ln = LL_BITS[lc0];
+    let mx = ((s0 >> 20) & 0xFFFFF) - ML_BASE[mc0] as! u64;
+    let mn = ML_BITS[mc0];
+    let ox = (s0 >> 40) - (1 << oc0) as! u64;
+    let on = oc0;
     var bits = lx | mx << ln | ox << (ln + mn);
     var nbits = ln + mn + on;
     put_le64(buf[o..o + 8], bits);
@@ -804,7 +803,16 @@ fn put_seqs(e: ZstdEncoder&, out: u8[>..]&, tl: Fse&, to: Fse&, tm: Fse&) {
         bits |= ((sl & ((1 << nl) - 1)) as! u64) << nbits;
         nbits += nl;
         sl = vl;
-        let lx1, ln1, mx1, mn1, ox1, on1 = seq_extra(e, i);
+        let s1 = e.seqs[i];
+        let lc1 = e.llc[i] as i64;
+        let mc1 = e.mlc[i] as i64;
+        let oc1 = e.ofc[i] as i64;
+        let lx1 = (s1 & 0xFFFFF) - LL_BASE[lc1] as! u64;
+        let ln1 = LL_BITS[lc1];
+        let mx1 = ((s1 >> 20) & 0xFFFFF) - ML_BASE[mc1] as! u64;
+        let mn1 = ML_BITS[mc1];
+        let ox1 = (s1 >> 40) - (1 << oc1) as! u64;
+        let on1 = oc1;
         bits |= lx1 << nbits;
         nbits += ln1;
         if ln1 + mn1 + on1 > 30 {

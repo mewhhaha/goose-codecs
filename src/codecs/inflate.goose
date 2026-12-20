@@ -33,20 +33,20 @@ let IS_FAILED: u8 = 12;
 // Subtable entry (u16):
 //   0                       => invalid code
 //   otherwise               => (sym << 4) | total_len        (total_len in 11..15)
-let HUFF_ROOT_BITS: i64 = 9;
-let HUFF_ROOT_SIZE: i64 = 512;
-let HUFF_ROOT_MASK: u64 = 511;
+let HUFF_ROOT_BITS: i64 = 10;
+let HUFF_ROOT_SIZE: i64 = 1024;
+let HUFF_ROOT_MASK: u64 = 1023;
 let HUFF_SUB_BIT: u32 = 0x80000000;
 
 struct HuffCode {
     count: i16[16],
     symbol: i16[288],
-    table: u32[512],
+    table: u32[1024],
     sub: u16[592],
     min: i64,                   // the bits a symbol is decoded from at least (see IS_LEN)
 }
 
-inline fn huff_code() -> HuffCode { HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 512], sub: [0; 592], min: 0 } }
+inline fn huff_code() -> HuffCode { HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 1024], sub: [0; 592], min: 0 } }
 
 struct Inflate {
     max_distance: i64 = 32768,
@@ -118,7 +118,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:]) -> bool {
     }
     var offs: i64[16] = [0; 16];
     for len in 1..15 { offs[len + 1] = offs[len] + h.count[len]; }
-    var sub_max: u8[512] = [0; 512];
+    var sub_max: u8[1024] = [0; 1024];
     var long_syms: u16[288] = [0; 288];
     var long_codes: u16[288] = [0; 288];
     var long_lens: u8[288] = [0; 288];
@@ -224,26 +224,28 @@ let FIXED_LIT: HuffCode = fixed_lit_code();
 // The history a distance may reach back into.
 inline fn inflate_history(d: const Inflate&) -> i64 { min(d.max_distance, if d.full { INFLATE_WINDOW } else { d.wpos }) }
 
-// Top-level fast inflate loop: all bitbuffer/cursor variables live in CPU registers
-// instead of nested-closure captures. Uses 10-bit 2-level LUT + u32le refill + 2x literal unroll.
+// Top-level fast inflate loop: all bitbuffer/cursor variables live in CPU registers.
+// Uses 10-bit 2-level LUT + 64-bit branchless refill + 2x literal fast path.
 fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt: i64&, h: const HuffCode&) -> bool {
     let fixed = d.fixed_dist;
     let max_dist = d.max_distance;
     let is_full = d.full;
     let n_in = input.len;
     let wlimit = INFLATE_WINDOW - 258;
-    let in_limit = n_in - 8;
+    let in_limit = n_in - 16;
     var p = ip;
     var bb = bitbuf;
     var bc = bitcnt;
+    if bc == 0 { bb = 0; }
+    else if bc < 64 { bb &= ((1 as u64) << (bc as u64)) - 1; }
     var wpos = d.wpos;
     var ok = true;
 
     while p <= in_limit && wpos <= wlimit {
-        if bc < 30 {
-            bb |= (binary::u32le(input, p) as u64) << (bc as u64);
-            p += 4;
-            bc += 32;
+        if bc < 32 {
+            bb |= binary::u64le(input, p) << (bc as u64);
+            p += (63 - bc) >> 3;
+            bc |= 56;
         }
         let e = h.table[(bb & HUFF_ROOT_MASK) as i64];
         var sym: i64 = 0;
@@ -253,7 +255,7 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
             len = (e & 15) as i64;
             sym = (e >> 8) as i64;
         } else {
-            let se = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 9) & ((e & 63) as u64)) as i64)];
+            let se = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((e & 63) as u64)) as i64)];
             if se == 0 { ok = false; break; }
             len = (se & 15) as i64;
             sym = (se >> 4) as i64;
@@ -263,6 +265,20 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
         if sym < 256 {
             d.window[wpos] = sym as! u8;
             wpos += 1;
+            // Fast 2nd literal without refilling when >= 15 bits remain.
+            if bc >= 15 && wpos < wlimit {
+                let e2 = h.table[(bb & HUFF_ROOT_MASK) as i64];
+                if (e2 & HUFF_SUB_BIT) == 0 && e2 != 0 {
+                    let s2 = (e2 >> 8) as i64;
+                    if s2 < 256 {
+                        let l2 = (e2 & 15) as i64;
+                        bb >>= (l2 as u64);
+                        bc -= l2;
+                        d.window[wpos] = s2 as! u8;
+                        wpos += 1;
+                    }
+                }
+            }
             continue;
         }
         if sym == 256 {
@@ -278,9 +294,9 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
             bc -= le;
         }
         if bc < 30 {
-            bb |= (binary::u32le(input, p) as u64) << (bc as u64);
-            p += 4;
-            bc += 32;
+            bb |= binary::u64le(input, p) << (bc as u64);
+            p += (63 - bc) >> 3;
+            bc |= 56;
         }
         var dsym: i64 = 0;
         if fixed {
@@ -295,7 +311,7 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
                 dlen = (de0 & 15) as i64;
                 dsym = (de0 >> 8) as i64;
             } else {
-                let sde = d.distcode.sub[(((de0 >> 8) & 0x7fff) as i64) + (((bb >> 9) & ((de0 & 63) as u64)) as i64)];
+                let sde = d.distcode.sub[(((de0 >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((de0 & 63) as u64)) as i64)];
                 if sde == 0 { ok = false; break; }
                 dlen = (sde & 15) as i64;
                 dsym = (sde >> 4) as i64;
@@ -600,7 +616,7 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
                 drain();
                 if d.wpos == INFLATE_WINDOW { break; }
             }
-            if ip + 8 <= n_in && d.wpos <= INFLATE_WINDOW - 258 {
+            if ip + 16 <= n_in && d.wpos <= INFLATE_WINDOW - 258 {
                 let ok = if d.fixed_dist { inflate_fast(d, input, ip, bitbuf, bitcnt, FIXED_LIT) }
                          else { inflate_fast(d, input, ip, bitbuf, bitcnt, d.lencode) };
                 if !ok { fail(ERR_DATA); break; }

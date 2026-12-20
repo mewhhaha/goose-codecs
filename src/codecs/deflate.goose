@@ -283,32 +283,14 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
         if w.window[cur + best_len] == bend && w.window[cur] == b0 && w.window[cur + 1] == b1 {
             var len: i64 = 2;
             var done = false;
-            if len + 8 <= maxlen {
+            while len + 8 <= maxlen {
                 let diff = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
                 if diff != 0 {
                     len += (ctz(diff) >> 3) as i64;
                     done = true;
-                } else {
-                    len += 8;
-                    var step: i64 = 16;
-                    while len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] {
-                        len += step;
-                        if step < 128 { step <<= 1; }
-                    }
-                    while step >= 16 {
-                        if len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] { len += step; }
-                        step >>= 1;
-                    }
-                    if len + 8 <= maxlen {
-                        let d2 = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
-                        if d2 != 0 {
-                            len += (ctz(d2) >> 3) as i64;
-                            done = true;
-                        } else {
-                            len += 8;
-                        }
-                    }
+                    break;
                 }
+                len += 8;
             }
             if !done {
                 while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }

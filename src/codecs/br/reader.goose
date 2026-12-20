@@ -489,10 +489,11 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
 
     while remaining > 0 && at < dlen {
         if r.phase == COMMAND {
-            if cmd_left == 0 || bp + 12 > ilen { break; }
+            if cmd_left == 0 || bp + 16 > ilen { break; }
             if bc < 32 {
-                bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                bp += 4; bc += 32;
+                bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                bp += (63 - bc) >> 3;
+                bc |= 56;
             }
             let code = fast_sym(r.trees[cmd_tid], bb, bc);
             if code < 0 { return false; }
@@ -502,8 +503,9 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
             let ib = INSERT_BITS[ins];
             if ib != 0 {
                 if bc < ib {
-                    bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                    bp += 4; bc += 32;
+                    bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                    bp += (63 - bc) >> 3;
+                    bc |= 56;
                 }
                 r.insert = INSERT_BASE[ins] + ((bb & (((1 as u64) << (ib as u64)) - 1)) as! i64);
                 bb >>= (ib as u64); bc -= ib;
@@ -513,8 +515,9 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
             let cb = COPY_BITS[copy];
             if cb != 0 {
                 if bc < cb {
-                    bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                    bp += 4; bc += 32;
+                    bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                    bp += (63 - bc) >> 3;
+                    bc |= 56;
                 }
                 r.length = COPY_BASE[copy] + ((bb & (((1 as u64) << (cb as u64)) - 1)) as! i64);
                 bb >>= (cb as u64); bc -= cb;
@@ -539,11 +542,12 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                         let b = lt.single as! u8;
                         while done < want { dst[start_at + done] = b; done += 1; }
                     } else {
-                        while done + 2 <= want {
-                            if bc < 30 {
-                                if bp + 4 > ilen { break; }
-                                bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                                bp += 4; bc += 32;
+                        while done + 3 <= want {
+                            if bc < 45 {
+                                if bp + 8 > ilen { break; }
+                                bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                                bp += (63 - bc) >> 3;
+                                bc |= 56;
                             }
                             let lit0 = fast_sym_nosingle(lt, bb, bc);
                             if lit0 < 0 { return false; }
@@ -551,13 +555,17 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                             let lit1 = fast_sym_nosingle(lt, bb, bc);
                             if lit1 < 0 { return false; }
                             dst[start_at + done + 1] = lit1 as! u8;
-                            done += 2;
+                            let lit2 = fast_sym_nosingle(lt, bb, bc);
+                            if lit2 < 0 { return false; }
+                            dst[start_at + done + 2] = lit2 as! u8;
+                            done += 3;
                         }
                         while done < want {
                             if bc < 16 {
-                                if bp + 4 > ilen { break; }
-                                bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                                bp += 4; bc += 32;
+                                if bp + 8 > ilen { break; }
+                                bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                                bp += (63 - bc) >> 3;
+                                bc |= 56;
                             }
                             let lit = fast_sym_nosingle(lt, bb, bc);
                             if lit < 0 { return false; }
@@ -569,9 +577,10 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                     var p1, p2 = prev_at(r, dst, start_at);
                     while done < want {
                         if bc < 16 {
-                            if bp + 4 > ilen { break; }
-                            bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                            bp += 4; bc += 32;
+                            if bp + 8 > ilen { break; }
+                            bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                            bp += (63 - bc) >> 3;
+                            bc |= 56;
                         }
                         let ctx = context(lit_mode, p1, p2);
                         let tid = r.maps[lit_map_base + ctx] as i64;
@@ -596,12 +605,13 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
         }
 
         if r.phase == DISTANCE {
-            if (!r.implicit && dist_left == 0) || bp + 8 > ilen { break; }
+            if (!r.implicit && dist_left == 0) || bp + 16 > ilen { break; }
             var code: i64 = 0;
             if !r.implicit {
                 if bc < 32 {
-                    bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                    bp += 4; bc += 32;
+                    bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                    bp += (63 - bc) >> 3;
+                    bc |= 56;
                 }
                 let ctx = min(3, r.length - 2);
                 let tid = dist_base + (r.maps[dist_map_off + ctx] as i64);
@@ -622,8 +632,9 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                 let low = index & post_mask;
                 let nb = (high >> 1) + 1;
                 if bc < nb {
-                    bb |= (binary::u32le(in_bytes, bp) as u64) << (bc as u64);
-                    bp += 4; bc += 32;
+                    bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                    bp += (63 - bc) >> 3;
+                    bc |= 56;
                 }
                 let base = ((2 + (high & 1)) << nb) - 4;
                 let extra = (bb & (((1 as u64) << (nb as u64)) - 1)) as! i64;

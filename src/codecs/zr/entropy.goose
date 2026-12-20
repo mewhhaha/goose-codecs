@@ -62,10 +62,12 @@ inline fn rev_init(data: const u8[:]) -> i64, u64, i64 {
 
 inline fn rev_refill(data: const u8[:], bp: i64&, bb: u64&, bc: i64&) {
     if bc >= 0 && bc <= 32 {
-        if bp >= 4 {
-            bp -= 4;
-            bb = (bb << 32) | (binary::u32le(data, bp) as u64);
-            bc += 32;
+        if bp >= 8 {
+            let take = (63 - bc) >> 3;
+            let w = binary::u64le(data, bp - 8);
+            bb = (bb << ((take * 8) as u64)) | (w >> (((8 - take) * 8) as u64));
+            bp -= take;
+            bc |= 56;
         } else {
             while bp > 0 && bc <= 56 {
                 bp -= 1;

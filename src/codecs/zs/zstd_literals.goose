@@ -297,8 +297,8 @@ fn put_huff_stream(out: u8[>..]&, run: const u8[:], l: ZstdLits&, i: i64) {
             buf[o] = bits as! u8; buf[o + 1] = (bits >> 8) as! u8;
             buf[o + 2] = (bits >> 16) as! u8; buf[o + 3] = (bits >> 24) as! u8;
             o += 4; bits >>= 32; nbits -= 32;
-            if o >= STAGE { out.append(buf[..o]); sent += o; o = 0; }
         }
+        if o >= STAGE { out.append(buf[..o]); sent += o; o = 0; }
     }
     while q > 0 {
         q -= 1;
@@ -309,8 +309,8 @@ fn put_huff_stream(out: u8[>..]&, run: const u8[:], l: ZstdLits&, i: i64) {
             buf[o] = bits as! u8; buf[o + 1] = (bits >> 8) as! u8;
             buf[o + 2] = (bits >> 16) as! u8; buf[o + 3] = (bits >> 24) as! u8;
             o += 4; bits >>= 32; nbits -= 32;
-            if o >= STAGE { out.append(buf[..o]); sent += o; o = 0; }
         }
+        if o >= STAGE { out.append(buf[..o]); sent += o; o = 0; }
     }
     bits |= (1 as u64) << (nbits as u64);
     nbits += 1;

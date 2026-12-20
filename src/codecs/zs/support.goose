@@ -18,12 +18,14 @@ fn log2_tab() -> i64[256] {
 }
 
 inline fn load32(s: const u8[:], i: i64) -> u32 {
-    let c = s[i..i + 4];
+    let c = s[i..];
+    assert(c.len >= 4);
     return (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16) | ((c[3] as u32) << 24);
 }
 
 inline fn load64(s: const u8[:], i: i64) -> u64 {
-    let c = s[i..i + 8];
+    let c = s[i..];
+    assert(c.len >= 8);
     return (c[0] as u64) | ((c[1] as u64) << 8) | ((c[2] as u64) << 16) | ((c[3] as u64) << 24) |
            ((c[4] as u64) << 32) | ((c[5] as u64) << 40) | ((c[6] as u64) << 48) |
            ((c[7] as u64) << 56);

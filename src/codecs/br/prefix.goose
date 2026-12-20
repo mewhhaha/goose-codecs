@@ -46,20 +46,26 @@ fn count_code(b: Input&) -> i64 {
     return 1 + (1 << n) + take(b, n);
 }
 
-// 9-bit primary LSB-first Huffman LUT (1 KiB) + canonical fallback for 10..15-bit codes.
+// Two-level LSB-first Huffman LUT (9-bit primary + variable-width 2nd-level subtable).
 // table[bits & 511]:
-//   0      => invalid
-//   len<15 => (sym << 4) | len
-//   len=15 => long code (> 9 bits), decode via count/symbols
+//   0                 => invalid
+//   bit 31 == 0       => direct hit: (sym << 4) | len (len in 1..9)
+//   0xffffffff        => overflow fallback to symbol_slow_bits
+//   otherwise         => subtable: (1<<31) | (sub_base << 6) | sub_mask
+// sub[sub_base + ((bits >> 9) & sub_mask)]:
+//   (sym << 4) | total_len (total_len in 10..15)
 const LUT_BITS: i64 = 9;
 const LUT_SIZE: i64 = 512;
 const LUT_MASK: u64 = 511;
-const LUT_LONG: u16 = 15;
+const LUT_SUB_BIT: u32 = 0x80000000;
+const LUT_SLOW: u32 = 0xffffffff;
+const LUT_SUB_CAP: i64 = 1536;
 
 struct Tree {
     count: i16[16] = [0; 16],
     symbols: u16[704] = [0; 704],
-    table: u16[512] = [0; 512],
+    table: u32[512] = [0; 512],
+    sub: u16[1536] = [0; 1536],
     single: i64 = -1,
 }
 
@@ -76,9 +82,6 @@ fn build(t: Tree&, lengths: const u8[:], allow_single: bool) -> bool {
     }
     if num == 1 && allow_single {
         t.single = last;
-        let entry = ((last << 4) | 0) as! u16;
-        // single >= 0 is checked directly; table untouched for speed.
-        let _ = entry;
         return true;
     }
     var space: i64 = 1;
@@ -93,6 +96,11 @@ fn build(t: Tree&, lengths: const u8[:], allow_single: bool) -> bool {
         next[i] = code;
     }
     if space != 0 { return false; }
+    var sub_max: u8[512] = [0; 512];
+    var long_syms: u16[704] = [0; 704];
+    var long_codes: u16[704] = [0; 704];
+    var long_lens: u8[704] = [0; 704];
+    var nlong: i64 = 0;
     for n, i in lengths {
         if n != 0 {
             let l = n as i64;
@@ -102,7 +110,7 @@ fn build(t: Tree&, lengths: const u8[:], allow_single: bool) -> bool {
             next[l] += 1;
             if l <= LUT_BITS {
                 let r = codecdf::reverse_bits(c, l);
-                let entry = ((i << 4) | l) as! u16;
+                let entry = ((i << 4) | l) as! u32;
                 let step = 1 << l;
                 var k = r;
                 while k < LUT_SIZE {
@@ -110,7 +118,47 @@ fn build(t: Tree&, lengths: const u8[:], allow_single: bool) -> bool {
                     k += step;
                 }
             } else {
-                t.table[codecdf::reverse_bits(c >> (l - LUT_BITS), LUT_BITS)] = LUT_LONG;
+                let pfx = codecdf::reverse_bits(c >> (l - LUT_BITS), LUT_BITS);
+                let extra = (l - LUT_BITS) as! u8;
+                if extra > sub_max[pfx] { sub_max[pfx] = extra; }
+                long_syms[nlong] = i as! u16;
+                long_codes[nlong] = c as! u16;
+                long_lens[nlong] = l as! u8;
+                nlong += 1;
+            }
+        }
+    }
+    if nlong > 0 {
+        var sub_pos: i64 = 0;
+        for pfx in LUT_SIZE {
+            let sb = sub_max[pfx] as i64;
+            if sb != 0 {
+                let ssize = 1 << sb;
+                if sub_pos + ssize <= LUT_SUB_CAP {
+                    t.table[pfx] = LUT_SUB_BIT | ((sub_pos as! u32) << 6) | ((ssize - 1) as! u32);
+                    sub_pos += ssize;
+                } else {
+                    t.table[pfx] = LUT_SLOW;
+                }
+            }
+        }
+        for j in nlong {
+            let sym = long_syms[j] as i64;
+            let c = long_codes[j] as i64;
+            let l = long_lens[j] as i64;
+            let pfx = codecdf::reverse_bits(c >> (l - LUT_BITS), LUT_BITS);
+            let te = t.table[pfx];
+            if te == LUT_SLOW { continue; }
+            let sub_base = ((te >> 6) & 0x7fff) as i64;
+            let ssize = ((te & 63) as i64) + 1;
+            let sl = l - LUT_BITS;
+            let rem = codecdf::reverse_bits(c & ((1 << sl) - 1), sl);
+            let entry = ((sym << 4) | l) as! u16;
+            let step = 1 << sl;
+            var k = rem;
+            while k < ssize {
+                t.sub[sub_base + k] = entry;
+                k += step;
             }
         }
     }
@@ -153,8 +201,8 @@ fn symbol(b: Input&, t: const Tree&) -> i64 {
     }
     let bits = word >> (shift as u64);
     let e = t.table[(bits & LUT_MASK) as i64];
-    let len = (e & 15) as i64;
-    if len != 15 && e != 0 {
+    if (e & LUT_SUB_BIT) == 0 && e != 0 {
+        let len = (e & 15) as i64;
         if len > avail { b.short = true; return 0; }
         b.bit = bit + len;
         return (e >> 4) as i64;

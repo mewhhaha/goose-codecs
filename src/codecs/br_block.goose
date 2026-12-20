@@ -4,6 +4,7 @@
 namespace codecbr;
 
 import std;
+import binary;
 import codecs.support;
 
 struct Bits {
@@ -248,6 +249,7 @@ struct BrRun {
 
 fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, bits: Bits&) {
     var literals: BrSymbol[256] = [BrSymbol {}; 256];
+    var lit_cnt: u32[256] = [0; 256];
     var commands: BrSymbol[704] = [BrSymbol {}; 704];
     var distances: BrSymbol[64] = [BrSymbol {}; 64];
 
@@ -255,8 +257,15 @@ fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, 
         let s = run.lit_start as i64;
         let e = s + (run.literals as i64);
         var p = s;
+        while p + 4 <= e {
+            lit_cnt[raw[p]] += 1;
+            lit_cnt[raw[p + 1]] += 1;
+            lit_cnt[raw[p + 2]] += 1;
+            lit_cnt[raw[p + 3]] += 1;
+            p += 4;
+        }
         while p < e {
-            literals[raw[p] as i64].count += 1;
+            lit_cnt[raw[p]] += 1;
             p += 1;
         }
         commands[run.command as i64].count += 1;
@@ -264,6 +273,7 @@ fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, 
             distances[run.dist_code as i64].count += 1;
         }
     }
+    for i in 256 { literals[i].count = lit_cnt[i]; }
 
     emit_bits(out, bits, 0, 3); // non-final, four length nibbles
     emit_bits(out, bits, (raw.len - 1) as u32, 16);
@@ -272,6 +282,11 @@ fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, 
     br_tree(literals, out, bits);
     br_tree(commands, out, bits);
     br_tree(distances, out, bits);
+
+    var lit_cw: u32[256] = [0; 256];
+    for i in 256 {
+        lit_cw[i] = (literals[i].code as u32) | ((literals[i].width as u32) << 16);
+    }
 
     var w = bits.word;
     var u = bits.used;
@@ -318,10 +333,13 @@ fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, 
         }
         var p = run.lit_start as i64;
         let end = p + (run.literals as i64);
-        while p < end {
-            let lsym = literals[raw[p] as i64];
-            w |= (lsym.code as u64) << (u as u64);
-            u += lsym.width as u32;
+        while p + 2 <= end {
+            let cw0 = lit_cw[raw[p]];
+            w |= ((cw0 & 0xffff) as u64) << (u as u64);
+            u += cw0 >> 16;
+            let cw1 = lit_cw[raw[p + 1]];
+            w |= ((cw1 & 0xffff) as u64) << (u as u64);
+            u += cw1 >> 16;
             if u >= 32 {
                 buf[bp] = (w & 255) as! u8;
                 buf[bp + 1] = ((w >> 8) & 255) as! u8;
@@ -330,7 +348,20 @@ fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, 
                 bp += 4; w >>= 32; u -= 32;
                 if bp >= 504 { out.append(buf[..bp]); bp = 0; }
             }
-            p += 1;
+            p += 2;
+        }
+        if p < end {
+            let cw = lit_cw[raw[p]];
+            w |= ((cw & 0xffff) as u64) << (u as u64);
+            u += cw >> 16;
+            if u >= 32 {
+                buf[bp] = (w & 255) as! u8;
+                buf[bp + 1] = ((w >> 8) & 255) as! u8;
+                buf[bp + 2] = ((w >> 16) & 255) as! u8;
+                buf[bp + 3] = ((w >> 24) & 255) as! u8;
+                bp += 4; w >>= 32; u -= 32;
+                if bp >= 504 { out.append(buf[..bp]); bp = 0; }
+            }
         }
         if run.distance > 0 {
             let dc = run.dist_code as i64;
@@ -363,14 +394,24 @@ fn emit_compressed_block(raw: const u8[:], runs: const BrRun[:], out: u8[>..]&, 
 
 inline fn match_len(a: const u8[:], p1: i64, b: const u8[:], p2: i64, start: i64, limit: i64) -> i64 {
     var n = start;
-    var step: i64 = 16;
-    while n + step <= limit && a[p1 + n..p1 + n + step] == b[p2 + n..p2 + n + step] {
-        n += step;
-        if step < 1024 { step <<= 1; }
-    }
-    while step >= 8 {
-        if n + step <= limit && a[p1 + n..p1 + n + step] == b[p2 + n..p2 + n + step] { n += step; }
-        step >>= 1;
+    if n + 8 <= limit {
+        let diff = binary::u64le(a, p1 + n) ^ binary::u64le(b, p2 + n);
+        if diff != 0 { return n + ((ctz(diff) >> 3) as i64); }
+        n += 8;
+        var step: i64 = 16;
+        while n + step <= limit && a[p1 + n..p1 + n + step] == b[p2 + n..p2 + n + step] {
+            n += step;
+            if step < 1024 { step <<= 1; }
+        }
+        while step >= 16 {
+            if n + step <= limit && a[p1 + n..p1 + n + step] == b[p2 + n..p2 + n + step] { n += step; }
+            step >>= 1;
+        }
+        if n + 8 <= limit {
+            let d2 = binary::u64le(a, p1 + n) ^ binary::u64le(b, p2 + n);
+            if d2 != 0 { return n + ((ctz(d2) >> 3) as i64); }
+            n += 8;
+        }
     }
     while n < limit && a[p1 + n] == b[p2 + n] { n += 1; }
     return n;

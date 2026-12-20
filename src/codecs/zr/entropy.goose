@@ -1,6 +1,7 @@
 // RFC 8878 section 4. Algorithms informed by Go internal/zstd. See THIRD_PARTY.md.
 namespace zsread;
 import std;
+import binary;
 
 inline fn little(data: const u8[:]) -> i64 {
     var n: i64 = 0;
@@ -63,11 +64,7 @@ inline fn rev_refill(data: const u8[:], bp: i64&, bb: u64&, bc: i64&) {
     if bc >= 0 && bc <= 32 {
         if bp >= 4 {
             bp -= 4;
-            let w = (data[bp] as u64)
-                | ((data[bp + 1] as u64) << 8)
-                | ((data[bp + 2] as u64) << 16)
-                | ((data[bp + 3] as u64) << 24);
-            bb = (bb << 32) | w;
+            bb = (bb << 32) | (binary::u32le(data, bp) as u64);
             bc += 32;
         } else {
             while bp > 0 && bc <= 56 {
@@ -285,11 +282,7 @@ fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
         if bc < 24 {
             if bp >= 4 {
                 bp -= 4;
-                let w = (data[bp] as u64)
-                    | ((data[bp + 1] as u64) << 8)
-                    | ((data[bp + 2] as u64) << 16)
-                    | ((data[bp + 3] as u64) << 24);
-                bb = (bb << 32) | w;
+                bb = (bb << 32) | (binary::u32le(data, bp) as u64);
                 bc += 32;
             } else {
                 while bp > 0 && bc <= 56 {

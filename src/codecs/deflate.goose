@@ -282,16 +282,37 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
     loop {
         if w.window[cur + best_len] == bend && w.window[cur] == b0 && w.window[cur + 1] == b1 {
             var len: i64 = 2;
-            var step: i64 = 16;
-            while len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] {
-                len += step;
-                if step < 128 { step <<= 1; }
+            var done = false;
+            if len + 8 <= maxlen {
+                let diff = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
+                if diff != 0 {
+                    len += (ctz(diff) >> 3) as i64;
+                    done = true;
+                } else {
+                    len += 8;
+                    var step: i64 = 16;
+                    while len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] {
+                        len += step;
+                        if step < 128 { step <<= 1; }
+                    }
+                    while step >= 16 {
+                        if len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] { len += step; }
+                        step >>= 1;
+                    }
+                    if len + 8 <= maxlen {
+                        let d2 = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
+                        if d2 != 0 {
+                            len += (ctz(d2) >> 3) as i64;
+                            done = true;
+                        } else {
+                            len += 8;
+                        }
+                    }
+                }
             }
-            while step >= 8 {
-                if len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] { len += step; }
-                step >>= 1;
+            if !done {
+                while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
             }
-            while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
             if len > best_len {
                 w.match_start = cur;
                 best_len = len;
@@ -380,7 +401,7 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
         let limit = if pos > dist { pos - dist } else { 0 };
         if cur >= limit {
             var left = depth;
-            while cur >= limit && (w.window[cur] as u32) != c {
+            while cur >= limit && df_prefix(w, cur) != key {
                 left--;
                 if left == 0 { break; }
                 cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;

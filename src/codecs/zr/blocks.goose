@@ -235,6 +235,11 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     let win = d.window;
     let hlen = d.history.len;
     let last_idx = count - 1;
+    var r0 = d.recent[0];
+    var r1 = d.recent[1];
+    var r2 = d.recent[2];
+    ensure_plain(d, min(limit, max(32768, lit_total + count * 4)));
+    var plen = d.plain.len;
 
     var i: i64 = 0;
     while i < count {
@@ -247,18 +252,26 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
 
         rev_refill(seq_data, bp, bb, bc);
         let code = (1 << osym) + rev_take(bb, bc, osym);
-        rev_refill(seq_data, bp, bb, bc);
-        let mlen = codeczs::ML_BASE[msym] + rev_take(bb, bc, codeczs::ML_BITS[msym]);
-        let llen = codeczs::LL_BASE[lsym] + rev_take(bb, bc, codeczs::LL_BITS[lsym]);
+        let mb = codeczs::ML_BITS[msym];
+        let lb = codeczs::LL_BITS[lsym];
+        if bc < mb + lb { rev_refill(seq_data, bp, bb, bc); }
+        let mlen = codeczs::ML_BASE[msym] + rev_take(bb, bc, mb);
+        let llen = codeczs::LL_BASE[lsym] + rev_take(bb, bc, lb);
 
         if i < last_idx {
-            rev_refill(seq_data, bp, bb, bc);
-            ls = ((le >> 16) as i64) + rev_take(bb, bc, ((le >> 8) & 255) as i64);
-            ms = ((me >> 16) as i64) + rev_take(bb, bc, ((me >> 8) & 255) as i64);
-            os = ((oe >> 16) as i64) + rev_take(bb, bc, ((oe >> 8) & 255) as i64);
+            let lnb = ((le >> 8) & 255) as i64;
+            let mnb = ((me >> 8) & 255) as i64;
+            let onb = ((oe >> 8) & 255) as i64;
+            if bc < lnb + mnb + onb { rev_refill(seq_data, bp, bb, bc); }
+            ls = ((le >> 16) as i64) + rev_take(bb, bc, lnb);
+            ms = ((me >> 16) as i64) + rev_take(bb, bc, mnb);
+            os = ((oe >> 16) as i64) + rev_take(bb, bc, onb);
         }
         if bc < 0 || lit_at + llen > lit_total || ppos + llen + mlen > limit { return false; }
-        ensure_plain(d, ppos + llen + mlen);
+        if ppos + llen + mlen > plen {
+            ensure_plain(d, ppos + llen + mlen);
+            plen = d.plain.len;
+        }
         if llen > 0 {
             if raw_lit_off >= 0 {
                 d.plain[ppos..ppos + llen].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_at + llen]);
@@ -268,7 +281,22 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
             ppos += llen;
             lit_at += llen;
         }
-        let off = distance(d, code, llen == 0);
+        var off = code - 3;
+        if code <= 3 {
+            let which = code + (if llen == 0 { 1 } else { 0 });
+            if which == 1 {
+                off = r0;
+            } else {
+                off = if which == 4 { r0 - 1 } else if which == 2 { r1 } else { r2 };
+                if which != 2 { r2 = r1; }
+                r1 = r0;
+                r0 = off;
+            }
+        } else {
+            r2 = r1;
+            r1 = r0;
+            r0 = off;
+        }
         if off < 1 || off > win || off > hlen + ppos { return false; }
         if off <= ppos && off >= mlen {
             d.plain[ppos..ppos + mlen].move_from(d.plain[ppos - off..ppos - off + mlen]);
@@ -278,6 +306,9 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
         ppos += mlen;
         i += 1;
     }
+    d.recent[0] = r0;
+    d.recent[1] = r1;
+    d.recent[2] = r2;
     let tail = lit_total - lit_at;
     if bp != 0 || bc != 0 || ppos + tail > limit { return false; }
     if tail > 0 {

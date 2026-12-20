@@ -406,14 +406,24 @@ fn match_zstd_dfast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
 
 inline fn zstd_match_len(win: const u8[:], a: i64, b: i64, most: i64) -> i64 {
     var n: i64 = 0;
-    var step: i64 = 16;
-    while n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] {
-        n += step;
-        if step < 1024 { step <<= 1; }
-    }
-    while step >= 8 {
-        if n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] { n += step; }
-        step >>= 1;
+    if n + 8 <= most {
+        let diff = load64(win, a) ^ load64(win, b);
+        if diff != 0 { return (ctz(diff) >> 3) as i64; }
+        n = 8;
+        var step: i64 = 16;
+        while n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] {
+            n += step;
+            if step < 1024 { step <<= 1; }
+        }
+        while step >= 16 {
+            if n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] { n += step; }
+            step >>= 1;
+        }
+        if n + 8 <= most {
+            let d2 = load64(win, a + n) ^ load64(win, b + n);
+            if d2 != 0 { return n + ((ctz(d2) >> 3) as i64); }
+            n += 8;
+        }
     }
     while n < most && win[a + n] == win[b + n] { n += 1; }
     return n;

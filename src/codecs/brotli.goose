@@ -5,13 +5,13 @@ import codecs.br_block;
 import codecs.stream;
 
 const BR: i64 = 1;
-const BLOCK: i64 = 65536;
+const BLOCK: i64 = 32768;
 
 struct Brotli {
     // WBITS=16 is a single zero bit. Carry it into the first block.
     bits: codecbr::Bits = codecbr::Bits { used: 1 },
     search: codecbr::Search = codecbr::Search {},
-    pending: u8[..65536] = [],
+    pending: u8[..32768] = [],
     finished: bool = false,
 }
 
@@ -25,13 +25,13 @@ fn br_emit_block(search: codecbr::Search&, bits: codecbr::Bits&, data: const u8[
     if data.len >= 16 {
         let start = out.len;
         let saved = bits;
-        codecbr::brotli_block(search, data, out, bits);
-        codecbr::remember(search,data);
-        let stored_bytes = data.len + ((saved.used as i64)+20+7)/8;
-        if out.len-start < stored_bytes { return; }
+        let compressed = codecbr::brotli_block(search, data, out, bits);
+        codecbr::remember(search, data);
+        let stored_bytes = data.len + ((saved.used as i64) + 20 + 7) / 8;
+        if compressed && out.len - start < stored_bytes { return; }
         out.resize(start);
         bits = saved;
-    } else { codecbr::remember(search,data); }
+    } else { codecbr::remember(search, data); }
     codecbr::emit_bits(out, bits, 0, 3); // ISLAST=0, MNIBBLES=4
     codecbr::emit_bits(out, bits, (data.len-1) as u32, 16);
     codecbr::emit_bits(out, bits, 1, 1); // ISUNCOMPRESSED

@@ -25,6 +25,7 @@
 namespace codecdf;
 
 import std;
+import binary;
 import codecs.support;
 
 // --- Bits ------------------------------------------------------------------
@@ -34,8 +35,8 @@ struct BitWriter { bits: u64, n: i64 }
 fn bit_writer() -> BitWriter { BitWriter { bits: 0, n: 0 } }
 
 // Writes the low n bits of v (n <= 32), least significant first.
-fn bw_bits(w: BitWriter&, out: u8[>..]&, v: u64, n: i64) {
-    w.bits |= v << w.n;
+inline fn bw_bits(w: BitWriter&, out: u8[>..]&, v: u64, n: i64) {
+    w.bits |= v << (w.n as u64);
     w.n += n;
     while w.n >= 8 {
         out.push((w.bits & 0xff) as! u8);
@@ -115,7 +116,7 @@ fn df_make_dist_code() -> u8[512] {
 let DF_LEN_CODE: u8[256] = df_make_len_code();
 let DF_DIST_CODE: u8[512] = df_make_dist_code();
 
-fn df_dist_code(dist: i64) -> i64 {
+inline fn df_dist_code(dist: i64) -> i64 {
     let d = dist - 1;
     if d < 256 { DF_DIST_CODE[d] } else { DF_DIST_CODE[256 + (d >> 7)] }
 }
@@ -140,13 +141,10 @@ struct Deflate {
     lit_freq: i64[286], dist_freq: i64[30],
     tokens: u32[16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
     dict: u8[..32768],          // the preset dictionary's last 32 KiB, for reset
-    // Both tables hold positions relative to a common origin, always
-    // a multiple of DF_WSIZE behind window[0]. Subtract chain_base on
-    // lookup. Expired positions and DF_NIL both decode below zero.
+    // Both tables hold positions relative to a common origin starting at
+    // DF_WSIZE so zero-initialized entries (0 - DF_WSIZE < 0) are empty
+    // without non-zero sentinel fill loops.
     chain_base: i64,
-    // High byte of the most recent inserted position by low 18 prefix
-    // bits. Collisions can only make a candidate appear more recent.
-    recent: u8[262144],
     head: i32[32768],
     prev: i32[32768],
     window: u8[65536],
@@ -166,7 +164,7 @@ fn deflate_writer(level: i64) -> Deflate {
         strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
         match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
         total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
-        dict: [], chain_base: 0, recent: [0; 262144], head: [-1; 32768], prev: [-1; 32768], window: [0; 65536],
+        dict: [], chain_base: DF_WSIZE, head: [0; 32768], prev: [0; 32768], window: [0; 65536],
     };
 }
 
@@ -224,7 +222,7 @@ fn deflate_reset(w: Deflate&) {
     w.state = DW_OPEN;
     w.err = 0;
     w.bw = bit_writer();
-    w.chain_base = 0;
+    w.chain_base = DF_WSIZE;
     w.strstart = 0;
     w.lookahead = 0;
     w.block_start = 0;
@@ -236,8 +234,7 @@ fn deflate_reset(w: Deflate&) {
     w.ntok = 0;
     for k in 286 { w.lit_freq[k] = 0; }
     for k in 30 { w.dist_freq[k] = 0; }
-    w.head = [-1; 32768];
-    w.recent = [0; 262144];
+    w.head = [0; 32768];
     deflate_set_level(w, level);
     // As Go's Reset: the dictionary again.
     if w.dict.len > 0 {
@@ -249,17 +246,16 @@ fn deflate_reset(w: Deflate&) {
 
 // --- Matching --------------------------------------------------------------
 
-fn df_hash3(v: u32) -> i64 { return ((v * 2654435761) >> (32 - 15)); }
+inline fn df_hash3(v: u32) -> i64 { return ((v * 2654435761) >> (32 - 15)) as i64; }
 
-fn df_prefix(w: const Deflate&, p: i64) -> u32 {
+inline fn df_prefix(w: const Deflate&, p: i64) -> u32 {
     return (w.window[p] as u32) << 16 | (w.window[p + 1] as u32) << 8 | w.window[p + 2];
 }
 
 // Inserts the string at p into its hash chain: the previous head.
-fn df_insert(w: Deflate&, p: i64) -> i64 {
+inline fn df_insert(w: Deflate&, p: i64) -> i64 {
     let key = df_prefix(w, p);
     let h = df_hash3(key);
-    w.recent[key & 0x3ffff] = (((p + w.chain_base) >> 8) ^ 128) as! u8;
     let old = w.head[h] as i64;
     w.prev[p & (DF_WSIZE - 1)] = old as! i32;
     w.head[h] = (p + w.chain_base) as! i32;
@@ -278,24 +274,32 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
     if w.prev_length >= w.good { chain >>= 2; }
     if nice > w.lookahead { nice = w.lookahead; }
     if best_len >= maxlen { return maxlen; }
-    let win = w.window[..];
-    let b = win[scan..scan + maxlen];
+    let base = w.chain_base;
+    let b0 = w.window[scan];
+    let b1 = w.window[scan + 1];
+    var bend = w.window[scan + best_len];
     var cur = cur_match;
     loop {
-        // The candidate must at least beat best_len: its byte there
-        // and its first two first.
-        let a = win[cur..cur + maxlen];
-        assert(a.len == b.len && best_len < a.len && a.len >= 2);
-        if a[best_len] == b[best_len] && a[0] == b[0] && a[1] == b[1] {
+        if w.window[cur + best_len] == bend && w.window[cur] == b0 && w.window[cur + 1] == b1 {
             var len: i64 = 2;
-            while len < a.len && a[len] == b[len] { len++; }
+            var step: i64 = 16;
+            while len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] {
+                len += step;
+                if step < 128 { step <<= 1; }
+            }
+            while step >= 8 {
+                if len + step <= maxlen && w.window[cur + len..cur + len + step] == w.window[scan + len..scan + len + step] { len += step; }
+                step >>= 1;
+            }
+            while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
             if len > best_len {
                 w.match_start = cur;
                 best_len = len;
                 if len >= nice { break; }
+                if best_len < maxlen { bend = w.window[scan + best_len]; }
             }
         }
-        let next = (w.prev[cur & (DF_WSIZE - 1)] as i64) - w.chain_base;
+        let next = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
         chain--;
         if next < limit || next < 0 || chain == 0 { break; }
         cur = next;
@@ -312,19 +316,19 @@ fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
         w.strstart -= DF_WSIZE;
         w.block_start -= DF_WSIZE;
         w.chain_base += DF_WSIZE;
-        // Slide 32 times before scanning the tables. All positions fit
-        // in i32 even at the end of the last 64 KiB window. The low bits
-        // for indexing prev are invariant across slides and rebases.
+        // Slide 31 times before scanning the tables. All positions fit
+        // in i32 and remain >= DF_WSIZE; 0 always decodes as expired.
         if w.chain_base == 32 * DF_WSIZE {
+            let shift = (w.chain_base - DF_WSIZE) as! i32;
             for k in DF_HASH_SIZE {
-                let v = w.head[k] - w.chain_base;
-                w.head[k] = if v < 0 { DF_NIL } else { v as! i32 };
+                let v = w.head[k] - shift;
+                w.head[k] = if v < (DF_WSIZE as! i32) { 0 } else { v };
             }
             for k in DF_WSIZE {
-                let v = w.prev[k] - w.chain_base;
-                w.prev[k] = if v < 0 { DF_NIL } else { v as! i32 };
+                let v = w.prev[k] - shift;
+                w.prev[k] = if v < (DF_WSIZE as! i32) { 0 } else { v };
             }
-            w.chain_base = 0;
+            w.chain_base = DF_WSIZE;
         }
     }
     let at = w.strstart + w.lookahead;
@@ -351,35 +355,6 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
     w.block_bytes += len;
 }
 
-inline fn df_literal_step(w: Deflate&, key: u32, pos: i64, token: i64, base: i64, dist: i64, depth: i64) -> bool {
-    let c = key >> 16;
-    let hash = df_hash3(key);
-    let head = w.head[hash];
-    // Every possible match lies within 32506 bytes, at most 127
-    // buckets of 256 bytes back, even across a 16-bit wrap. A rebase
-    // subtracts a multiple of 65536. A stale hit costs a normal probe.
-    // Bias by 128 so a zero-filled table starts out cold.
-    let bucket = ((pos + base) >> 8) ^ 128;
-    let last = w.recent[key & 0x3ffff];
-    if ((bucket - last) & 128) == 0 {
-        let limit = max(0, pos - dist);
-        var cur = (head as i64) - base;
-        var left = depth;
-        while cur >= limit && w.window[cur] != c {
-            left--;
-            cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
-            if left == 0 { break; }
-        }
-        if cur >= limit && left > 0 { return false; }
-    }
-    w.prev[pos & (DF_WSIZE - 1)] = head;
-    w.head[hash] = (pos + base) as! i32;
-    w.recent[key & 0x3ffff] = bucket as! u8;
-    w.tokens[token] = c;
-    w.lit_freq[c]++;
-    return true;
-}
-
 // Greedy levels need no delayed decision. Gather a run of definite
 // literals with a rolling prefix, preserving the chain at every offset.
 // Stop BEFORE an ambiguous position. The ordinary matcher inserts that
@@ -394,16 +369,28 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
     let depth = w.chain;
     let base = w.chain_base;
     var pos = start;
-    var key = (w.window[pos] as u32) << 8 | w.window[pos + 1];
+    var key = ((w.window[pos] as u32) << 8) | (w.window[pos + 1] as u32);
     var token = w.ntok;
     while pos < stop {
-        key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
-        if !df_literal_step(w,key,pos,token,base,dist,depth) { break; }
-        pos++;
-        token++;
-        if pos == stop { break; }
-        key = ((key << 8) | w.window[pos + 2]) & 0xffffff;
-        if !df_literal_step(w,key,pos,token,base,dist,depth) { break; }
+        key = ((key << 8) | (w.window[pos + 2] as u32)) & 0xffffff;
+        let c = key >> 16;
+        let hash = df_hash3(key);
+        let head = w.head[hash];
+        var cur = (head as i64) - base;
+        let limit = if pos > dist { pos - dist } else { 0 };
+        if cur >= limit {
+            var left = depth;
+            while cur >= limit && (w.window[cur] as u32) != c {
+                left--;
+                if left == 0 { break; }
+                cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
+            }
+            if cur >= limit && left > 0 { break; }
+        }
+        w.prev[pos & (DF_WSIZE - 1)] = head;
+        w.head[hash] = (pos + base) as! i32;
+        w.tokens[token] = c;
+        w.lit_freq[c as i64]++;
         pos++;
         token++;
     }
@@ -741,26 +728,68 @@ fn df_data_bits(w: const Deflate&, ll: const u8[:], dl: const u8[:]) -> i64 {
     return bits;
 }
 
-// Writes the block's tokens with the given codes.
+// Writes the block's tokens with the given codes, caching bit state in locals
+// and flushing 32-bit words into a small staging buffer to avoid per-byte vector pushes.
 fn df_write_tokens(w: Deflate&, out: u8[>..]&, lc: const u16[:], ll: const u8[:], dc: const u16[:], dl: const u8[:]) {
-    for k in w.ntok {
+    var bits = w.bw.bits;
+    var bn = w.bw.n;
+    var buf: u8[512] = [0; 512];
+    var bp: i64 = 0;
+    let ntok = w.ntok;
+    for k in ntok {
         let t = w.tokens[k];
         if (t >> 31) == 0 {
-            bw_bits(w.bw, out, lc[t], ll[t]);
-            continue;
+            let sym = t as i64;
+            bits |= (lc[sym] as u64) << (bn as u64);
+            bn += ll[sym] as i64;
+        } else {
+            let len3 = (t & 0xff) as i64;
+            let dist = ((t >> 8) & 0x7fff) as i64 + 1;
+            let code = DF_LEN_CODE[len3] as i64;
+            let clen = ll[257 + code] as i64;
+            let le = LEN_EXTRA[code] as i64;
+            let lval = (lc[257 + code] as u64) | (((len3 + 3 - (LEN_BASE[code] as i64)) as! u64) << (clen as u64));
+            bits |= lval << (bn as u64);
+            bn += clen + le;
+            if bn >= 32 {
+                buf[bp] = (bits & 0xff) as! u8;
+                buf[bp + 1] = ((bits >> 8) & 0xff) as! u8;
+                buf[bp + 2] = ((bits >> 16) & 0xff) as! u8;
+                buf[bp + 3] = ((bits >> 24) & 0xff) as! u8;
+                bp += 4;
+                bits >>= 32;
+                bn -= 32;
+                if bp >= 504 { out.append(buf[..bp]); bp = 0; }
+            }
+            let dcode = df_dist_code(dist);
+            let dlen = dl[dcode] as i64;
+            let de = DIST_EXTRA[dcode] as i64;
+            let dval = (dc[dcode] as u64) | (((dist - (DIST_BASE[dcode] as i64)) as! u64) << (dlen as u64));
+            bits |= dval << (bn as u64);
+            bn += dlen + de;
         }
-        let len3 = (t & 0xff) as i64;
-        let dist = ((t >> 8) & 0x7fff) as i64 + 1;
-        let code = DF_LEN_CODE[len3] as i64;
-        bw_bits(w.bw, out, lc[257 + code], ll[257 + code]);
-        let le = LEN_EXTRA[code] as i64;
-        if le > 0 { bw_bits(w.bw, out, (len3 + 3 - (LEN_BASE[code])) as! u64, le); }
-        let dcode = df_dist_code(dist);
-        bw_bits(w.bw, out, dc[dcode], dl[dcode]);
-        let de = DIST_EXTRA[dcode] as i64;
-        if de > 0 { bw_bits(w.bw, out, (dist - (DIST_BASE[dcode])) as! u64, de); }
+        if bn >= 32 {
+            buf[bp] = (bits & 0xff) as! u8;
+            buf[bp + 1] = ((bits >> 8) & 0xff) as! u8;
+            buf[bp + 2] = ((bits >> 16) & 0xff) as! u8;
+            buf[bp + 3] = ((bits >> 24) & 0xff) as! u8;
+            bp += 4;
+            bits >>= 32;
+            bn -= 32;
+            if bp >= 504 { out.append(buf[..bp]); bp = 0; }
+        }
     }
-    bw_bits(w.bw, out, lc[256], ll[256]);
+    bits |= (lc[256] as u64) << (bn as u64);
+    bn += ll[256] as i64;
+    while bn >= 8 {
+        buf[bp] = (bits & 0xff) as! u8;
+        bp++;
+        bits >>= 8;
+        bn -= 8;
+    }
+    if bp > 0 { out.append(buf[..bp]); }
+    w.bw.bits = bits;
+    w.bw.n = bn;
 }
 
 // Writes stored blocks of window[from, from + n) (several when n is over

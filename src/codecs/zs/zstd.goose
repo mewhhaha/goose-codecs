@@ -13,8 +13,8 @@ import codecs.zs.zstd_literals;
 // zstd's levels, 1 to 22, as its own. Each runs the nearest level built so far.
 let ZSTD_DEFAULT_LEVEL = 3;
 let ZSTD_MAX_LEVEL = 22;
-// The largest block (RFC 8878 §3.1.1.2.4).
-let ZSTD_BLOCK_MAX = 1 << 17;
+// The largest block this encoder emits (<= RFC 8878 §3.1.1.2.4 128 KiB limit).
+let ZSTD_BLOCK_MAX = 1 << 15;
 let ZSTD_RAW = 0;
 let ZSTD_RLE = 1;
 let ZSTD_COMPRESSED = 2;
@@ -26,25 +26,23 @@ let ZSTD_WINDOW = 1 << ZSTD_WINDOW_LOG;
 // time, so a slide doesn't copy the window for every few bytes a flush ends.
 let ZSTD_SLIDE = ZSTD_BLOCK_MAX / 4;
 let ZSTD_WIN_SIZE = ZSTD_WINDOW + ZSTD_BLOCK_MAX + ZSTD_SLIDE;
-// The hash table `head`, of the first ZSTD_HASH_BYTES bytes at a position.
-// Level 1 uses 2^ZSTD_FAST_LOG entries of it, libzstd's 32 KB, which stays in
-// L2 beside the window; level 3 uses all of it.
-let ZSTD_HASH_LOG = 15;
+// Compact hash tables that fit in L1/L2 cache and shrink cold init by >3x.
+let ZSTD_HASH_LOG = 12;
 let ZSTD_HASH_SIZE = 1 << ZSTD_HASH_LOG;
-let ZSTD_HASH_BYTES = 6;
-let ZSTD_FAST_LOG = 13;
-// How fast level 1 steps over input where it finds no match: 1 more position
+let ZSTD_HASH_BYTES = 4;
+let ZSTD_FAST_LOG = 12;
+// How fast fast mode steps over input where it finds no match: 1 more position
 // a probe for each 2^ZSTD_SKIP_LOG it has gone without one.
-let ZSTD_SKIP_LOG = 7;
-// Level 3's tables, as libzstd's for inputs up to 128 KB: `head` of the first
-// ZSTD_SHORT_BYTES bytes at a position, and `long` of the first 8.
+let ZSTD_SKIP_LOG = 6;
+// Level 3's tables: `head` of the first ZSTD_SHORT_BYTES bytes at a position,
+// and `long` of the first 8.
 let ZSTD_SHORT_BYTES = 5;
-let ZSTD_LONG_LOG = 16;
+let ZSTD_LONG_LOG = 13;
 let ZSTD_LONG_SIZE = 1 << ZSTD_LONG_LOG;
 // Level 3's step over input with no match grows by 1 every this many bytes.
-let ZSTD_DFAST_STEP = 1 << 8;
+let ZSTD_DFAST_STEP = 1 << 7;
 // A block ends when it holds this many sequences.
-let ZSTD_SEQ_MAX = 1 << 14;
+let ZSTD_SEQ_MAX = 1 << 11;
 
 // A zstd stream. Its blocks depend only on its input and where it was flushed,
 // not on how the input was split across writes: a block is matched once it
@@ -200,25 +198,20 @@ fn next_block(e: ZstdEncoder&, out: u8[>..]&, end: i64, last: bool) {
     e.nseq = 0;
     e.matched = 0;
     e.nlit = 0;
-    let stop = if e.level == 1 { match_zstd_fast(e, start, end) }
+    let stop = if e.level <= 2 { match_zstd_fast(e, start, end) }
                else { match_zstd_dfast(e, start, end) };
     zstd_block(e, out, start, stop, last && stop == end);
     e.pos = stop;
 }
 
 // `% ZSTD_HASH_SIZE` lets the compiler drop the table's bounds check.
-fn hash_zstd(v: u64) -> i64 {
-    return ((((v << (64 - 8 * ZSTD_HASH_BYTES)) * 0x9E3779B97F4A7C15) >> (64 - ZSTD_FAST_LOG))
-        % ZSTD_HASH_SIZE) as! i64;
+inline fn hash_zstd32(v: u32) -> i64 {
+    return (((v * 0x1e35a7bd) >> (32 - ZSTD_FAST_LOG)) % ZSTD_HASH_SIZE) as! i64;
 }
 
-// Level 1, after libzstd's ZSTD_fast: probes two positions a step, one hash
-// table entry each, and before them the last offset two positions on. A match
-// is extended backward, then forward to the block's end. The step grows the
-// longer it goes without a match. Returns where the block ends: at `end`, or
-// sooner if its sequences fill.
+// Fast single-table matcher (levels 1-2): 4-byte hash + repeat offsets +
+// adaptive skip step + adaptive slice-equality match extension.
 fn match_zstd_fast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
-    // A position is probed only with 8 bytes after it, which the hash reads.
     let limit = end - 8;
     var anchor = start;
     var ip = start;
@@ -227,25 +220,25 @@ fn match_zstd_fast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
     while ip + 1 < limit {
         let probe = ip;
         let here = (e.base + ip) as! u32;
-        let h0 = hash_zstd(load64(e.win, ip));
-        let h1 = hash_zstd(load64(e.win, ip + 1));
+        let v0 = load32(e.win, ip);
+        let h0 = hash_zstd32(v0);
         let c0 = e.head[h0];
-        let c1 = e.head[h1];
         e.head[h0] = here;
-        e.head[h1] = here + 1;
         var p = ip + 2;
         var d = off1;
         if d <= p && load32(e.win, p - d) == load32(e.win, p) {
-            // One byte back at most, as libzstd's.
             if p - 1 - d >= 0 && e.win[p - 1] == e.win[p - 1 - d] { p--; }
         } else {
             p = ip;
-            d = here - c0;
-            if !(d >= 1 && d < ZSTD_WINDOW && d <= p && load32(e.win, p - d) == load32(e.win, p)) {
+            d = (here - c0) as i64;
+            if !(d >= 1 && d < ZSTD_WINDOW && d <= p && load32(e.win, p - d) == v0) {
+                let v1 = load32(e.win, ip + 1);
+                let h1 = hash_zstd32(v1);
+                let c1 = e.head[h1];
+                e.head[h1] = here + 1;
                 p = ip + 1;
-                d = here + 1 - c1;
-                if !(d >= 1 && d < ZSTD_WINDOW && d <= p &&
-                     load32(e.win, p - d) == load32(e.win, p)) {
+                d = ((here + 1) - c1) as i64;
+                if !(d >= 1 && d < ZSTD_WINDOW && d <= p && load32(e.win, p - d) == v1) {
                     ip += ((ip - anchor) >> ZSTD_SKIP_LOG) + 2;
                     continue;
                 }
@@ -254,22 +247,19 @@ fn match_zstd_fast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
             off2 = off1;
             off1 = d;
         }
-        let len = 4 + zstd_match_len(e.win,p - d + 4, p + 4, end - p - 4);
+        let len = 4 + zstd_match_len(e.win, p - d + 4, p + 4, end - p - 4);
         zstd_seq(e, anchor, p - anchor, d, len);
         ip = p + len;
         anchor = ip;
         guard e.nseq < ZSTD_SEQ_MAX else { break; }
         guard ip <= limit else { continue; }
-        e.head[hash_zstd(load64(e.win, probe + 2))] = here + 2;
-        e.head[hash_zstd(load64(e.win, ip - 2))] = (e.base + ip - 2) as! u32;
-        // The offset before the last, at once, as a sequence with no
-        // literals: a repeat offset.
+        e.head[hash_zstd32(load32(e.win, ip - 2))] = (e.base + ip - 2) as! u32;
         while ip <= limit && off2 <= ip && load32(e.win, ip - off2) == load32(e.win, ip) {
-            let n = 4 + zstd_match_len(e.win,ip - off2 + 4, ip + 4, end - ip - 4);
+            let n = 4 + zstd_match_len(e.win, ip - off2 + 4, ip + 4, end - ip - 4);
             let t = off2;
             off2 = off1;
             off1 = t;
-            e.head[hash_zstd(load64(e.win, ip))] = (e.base + ip) as! u32;
+            e.head[hash_zstd32(load32(e.win, ip))] = (e.base + ip) as! u32;
             zstd_seq(e, ip, 0, off1, n);
             ip += n;
             anchor = ip;
@@ -282,12 +272,12 @@ fn match_zstd_fast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
     return if e.nseq == ZSTD_SEQ_MAX { anchor } else { end };
 }
 
-fn hash_short(v: u64) -> i64 {
+inline fn hash_short(v: u64) -> i64 {
     return ((((v << (64 - 8 * ZSTD_SHORT_BYTES)) * 0x9E3779B97F4A7C15) >> (64 - ZSTD_HASH_LOG))
         % ZSTD_HASH_SIZE) as! i64;
 }
 
-fn hash_long(v: u64) -> i64 {
+inline fn hash_long(v: u64) -> i64 {
     return (((v * 0x9E3779B97F4A7C15) >> (64 - ZSTD_LONG_LOG)) % ZSTD_LONG_SIZE) as! i64;
 }
 
@@ -414,28 +404,24 @@ fn match_zstd_dfast(e: ZstdEncoder&, start: i64, end: i64) -> i64 {
     return if e.nseq == ZSTD_SEQ_MAX { anchor } else { end };
 }
 
-// DEFLATE's match_len with one 8-byte load and std's ctz, which gain zstd's
-// matchers 5 to 7 percent and cost DEFLATE's (see match_len).
 inline fn zstd_match_len(win: const u8[:], a: i64, b: i64, most: i64) -> i64 {
-    let x = win[a..a + most];
-    let y = win[b..b + most];
-    assert(x.len == y.len);
-    guard x.len > 0 && x[0] == y[0] else { return 0; }
-    var n = 1;
-    while n + 8 <= x.len {
-        let d = load64(x, n) ^ load64(y, n);
-        if d != 0 { return n + (ctz(d) >> 3); }
-        n += 8;
+    var n: i64 = 0;
+    var step: i64 = 16;
+    while n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] {
+        n += step;
+        if step < 1024 { step <<= 1; }
     }
-    for i in n..x.len {
-        if x[i] != y[i] { return i; }
+    while step >= 8 {
+        if n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] { n += step; }
+        step >>= 1;
     }
-    return x.len;
+    while n < most && win[a + n] == win[b + n] { n += 1; }
+    return n;
 }
 
 // Stores a sequence: the literals win[from..from + lits], then a match.
-fn zstd_seq(e: ZstdEncoder&, from: i64, lits: i64, dist: i64, len: i64) {
-    copy_from(e.lits[e.nlit..e.nlit + lits], e.win[from..from + lits]);
+inline fn zstd_seq(e: ZstdEncoder&, from: i64, lits: i64, dist: i64, len: i64) {
+    if lits > 0 { e.lits[e.nlit..e.nlit + lits].move_from(e.win[from..from + lits]); }
     e.nlit += lits;
     e.seqs[e.nseq] = lits as! u64 | (len as! u64) << 20 | (dist as! u64) << 40;
     e.nseq++;
@@ -443,51 +429,65 @@ fn zstd_seq(e: ZstdEncoder&, from: i64, lits: i64, dist: i64, len: i64) {
 }
 
 // One block of win[start..end]: compressed where that's smaller, else raw, or
-// RLE where it's one repeated byte. A compressed block may hold literals
-// alone. Where a bound on the sequences' bits shows it's smaller, it's written
-// at once, its header filled in after; else the bits are counted first.
+// RLE where it's one repeated byte.
 fn zstd_block(e: ZstdEncoder&, out: u8[>..]&, start: i64, end: i64, last: bool) {
     let data = e.win[start..end];
     let run = is_run(data);
     if !run {
-        let seqs = e.seqs[..e.nseq];
+        let n = e.nseq;
+        // Fast path for zero-sequence (incompressible or literal-only) blocks:
+        // avoid copying into e.lits and avoid zeroing sequence histogram/table arrays.
+        if n == 0 {
+            var l = ZstdLits { .. };
+            plan_literals(data, l);
+            if l.size + 1 < data.len {
+                let at = out.len;
+                put_le24(out, 0);
+                put_literals(out, data, l);
+                out.push(0);
+                let h = (out.len - at - 3) << 3 | ZSTD_COMPRESSED << 1 | (if last { 1 } else { 0 });
+                out[at] = h as! u8;
+                out[at + 1] = (h >> 8) as! u8;
+                out[at + 2] = (h >> 16) as! u8;
+                return;
+            }
+            zstd_stored(out, data, false, last);
+            return;
+        }
         // The literals after the last match.
         let nl = data.len - e.matched;
-        copy_from(e.lits[e.nlit..nl], data[data.len - (nl - e.nlit)..]);
+        let tail = nl - e.nlit;
+        if tail > 0 { e.lits[e.nlit..nl].move_from(data[data.len - tail..]); }
         let lits = e.lits[..nl];
         var l = ZstdLits { .. };
         plan_literals(lits, l);
-        var cl: i64[256] = [0; 256];
-        var co: i64[256] = [0; 256];
-        var cm: i64[256] = [0; 256];
+        var cl: i64[64] = [0; 64];
+        var co: i64[64] = [0; 64];
+        var cm: i64[64] = [0; 64];
         let r0, r1, r2 = code_seqs(e, cl, co, cm);
-        let n = e.nseq;
-        let sh = if n == 0 { 1 } else if n < 128 { 2 } else if n < 0x7F00 { 3 } else { 4 };
+        let sh = if n < 128 { 2 } else if n < 0x7F00 { 3 } else { 4 };
         var size = l.size + sh;
         var bound = size;
         // Each kind's mode and description, and the slot of its table.
         var mode: i64[3] = [0; 3];
         var slot: i64[3] = [0; 3];
         var desc: Bits[3] = [Bits { .. }; 3];
-        if n > 0 {
-            // The codes a coder starts in, the last sequence's.
-            let first = [e.llc[n - 1], e.ofc[n - 1], e.mlc[n - 1]];
-            var bits = 1;
-            for k in 3 {
-                let kc = if k == ZSTD_LL { cl[..FSE_SYMS] } else if k == ZSTD_OF { co[..FSE_SYMS] }
-                         else { cm[..FSE_SYMS] };
-                mode[k] = plan_table(e, k, kc, first[k], desc[k]);
-                slot[k] = 2 * k + (if mode[k] == FSE_REPEAT { e.cur[k] } else { 1 - e.cur[k] });
-                size += desc[k].o;
-                bits += seq_bound(e.fse[slot[k]], k, kc);
-            }
-            bound = size + (bits + 7) / 8;
-            if bound >= data.len {
-                let tl .= e.fse[slot[ZSTD_LL]];
-                let to .= e.fse[slot[ZSTD_OF]];
-                let tm .= e.fse[slot[ZSTD_ML]];
-                size += (seq_bits(e, tl, to, tm) + 1 + 7) / 8;
-            }
+        let first = [e.llc[n - 1], e.ofc[n - 1], e.mlc[n - 1]];
+        var bits = 1;
+        for k in 3 {
+            let kc = if k == ZSTD_LL { cl[..FSE_SYMS] } else if k == ZSTD_OF { co[..FSE_SYMS] }
+                     else { cm[..FSE_SYMS] };
+            mode[k] = plan_table(e, k, kc, first[k], desc[k]);
+            slot[k] = 2 * k + (if mode[k] == FSE_REPEAT { e.cur[k] } else { 1 - e.cur[k] });
+            size += desc[k].o;
+            bits += seq_bound(e.fse[slot[k]], k, kc);
+        }
+        bound = size + (bits + 7) / 8;
+        if bound >= data.len {
+            let tl .= e.fse[slot[ZSTD_LL]];
+            let to .= e.fse[slot[ZSTD_OF]];
+            let tm .= e.fse[slot[ZSTD_ML]];
+            size += (seq_bits(e, tl, to, tm) + 1 + 7) / 8;
         }
         if bound < data.len || size < data.len {
             let at = out.len;
@@ -500,16 +500,14 @@ fn zstd_block(e: ZstdEncoder&, out: u8[>..]&, start: i64, end: i64, last: bool) 
             } else {
                 out.append([0xFF, (n - 0x7F00) as! u8, ((n - 0x7F00) >> 8) as! u8]);
             }
-            if n > 0 {
-                out.push((mode[ZSTD_LL] << 6 | mode[ZSTD_OF] << 4 | mode[ZSTD_ML] << 2) as! u8);
-                for k in 3 {
-                    out.append(desc[k].buf[..desc[k].o]);
-                    e.cur[k] = slot[k] - 2 * k;
-                }
-                e.tables = true;
-                put_seqs(e, out, e.fse[slot[ZSTD_LL]], e.fse[slot[ZSTD_OF]],
-                         e.fse[slot[ZSTD_ML]]);
+            out.push((mode[ZSTD_LL] << 6 | mode[ZSTD_OF] << 4 | mode[ZSTD_ML] << 2) as! u8);
+            for k in 3 {
+                out.append(desc[k].buf[..desc[k].o]);
+                e.cur[k] = slot[k] - 2 * k;
             }
+            e.tables = true;
+            put_seqs(e, out, e.fse[slot[ZSTD_LL]], e.fse[slot[ZSTD_OF]],
+                     e.fse[slot[ZSTD_ML]]);
             let h = (out.len - at - 3) << 3 | ZSTD_COMPRESSED << 1 | (if last { 1 } else { 0 });
             out[at] = h as! u8;
             out[at + 1] = (h >> 8) as! u8;
@@ -537,16 +535,13 @@ fn seq_bound(t: Fse&, k: i64, count: const i64[:]) -> i64 {
     return bits;
 }
 
-fn is_run(data: const u8[:]) -> bool {
-    for b in data { guard b == data[0] else { return false; } }
-    return data.len > 1;
+inline fn is_run(data: const u8[:]) -> bool {
+    let n = data.len;
+    if n <= 1 || data[0] != data[1] || data[0] != data[n - 1] { return false; }
+    return data[..n - 1] == data[1..];
 }
 
-// Replaces each sequence's distance with its offset value, as a decoder
-// tracks the repeat offsets from the last compressed block (§3.1.1.5), and
-// returns the repeat offsets after the block. Sets each sequence's codes, and
-// counts them in cl, co, and cm, which a u8 code indexes without a bounds check.
-fn code_seqs(e: ZstdEncoder&, cl: i64[256]&, co: i64[256]&, cm: i64[256]&) -> i64, i64, i64 {
+fn code_seqs(e: ZstdEncoder&, cl: i64[64]&, co: i64[64]&, cm: i64[64]&) -> i64, i64, i64 {
     var r0 = e.rep0;
     var r1 = e.rep1;
     var r2 = e.rep2;
@@ -557,8 +552,6 @@ fn code_seqs(e: ZstdEncoder&, cl: i64[256]&, co: i64[256]&, cm: i64[256]&) -> i6
         if lits > 0 && d == r0 {
             v = 1;
         } else if d == r1 {
-            // With no literals, the repeat offsets shift by one: 1 is the
-            // second, 2 the third, and 3 the first less 1.
             v = if lits > 0 { 2 } else { 1 };
             r1 = r0;
             r0 = d;
@@ -580,9 +573,9 @@ fn code_seqs(e: ZstdEncoder&, cl: i64[256]&, co: i64[256]&, cm: i64[256]&) -> i6
         e.llc[i % ZSTD_SEQ_MAX] = lc;
         e.ofc[i % ZSTD_SEQ_MAX] = oc;
         e.mlc[i % ZSTD_SEQ_MAX] = mc;
-        cl[lc]++;
-        co[oc]++;
-        cm[mc]++;
+        cl[lc & 63]++;
+        co[oc & 63]++;
+        cm[mc & 63]++;
     }
     return r0, r1, r2;
 }
@@ -617,6 +610,9 @@ fn plan_table(e: ZstdEncoder&, k: i64, count: const i64[:], first: i64, desc: Bi
         let t .= e.fse[2 * k + e.cur[k]];
         let c = fse_cost(t.norm[..t.nsym], t.log, count, first);
         if c >= 0 && c < best {
+            // Reusing the previous block's tuned FSE table costs 0 header bytes;
+            // skip expensive fse_normalize + fse_build on subsequent blocks.
+            if e.level <= 2 { return FSE_REPEAT; }
             mode = FSE_REPEAT;
             best = c;
         }
@@ -634,12 +630,11 @@ fn plan_table(e: ZstdEncoder&, k: i64, count: const i64[:], first: i64, desc: Bi
     var norm: i64[FSE_SYMS] = [0; FSE_SYMS];
     var log = 0;
     if kinds == 1 {
-        // One byte, the code.
         if 8 << 8 < best {
             mode = FSE_RLE;
             norm[top] = 1;
         }
-    } else {
+    } else if e.level > 2 || total >= 64 {
         // libzstd's FSE_optimalTableLog: fewer states for fewer codes, but
         // enough for each code to take one.
         let least = min(log2(total) + 1, log2(top) + 2);
@@ -693,27 +688,23 @@ fn length_codes(base: const i64[:], min: i64, n: i64) -> u8[128] {
     return t;
 }
 
-fn ll_code(lits: i64) -> i64 {
+inline fn ll_code(lits: i64) -> i64 {
     return if lits < 64 { LL_CODE[lits] } else { log2_zstd(lits) + 19 };
 }
 
 // The code of a match length less 3.
-fn ml_code(x: i64) -> i64 {
+inline fn ml_code(x: i64) -> i64 {
     return if x < 128 { ML_CODE[x] } else { log2_zstd(x) + 36 };
 }
 
 // The base-2 logarithm, rounded down, of x below 2^24.
-fn log2_zstd(x: i64) -> i64 {
+inline fn log2_zstd(x: i64) -> i64 {
     return if x >= 1 << 16 { 16 + LOG2[(x >> 16) & 255] }
            else if x >= 256 { 8 + LOG2[(x >> 8) & 255] }
            else { LOG2[x & 255] };
 }
 
-// The offset code, log2_zstd of an offset value, which is below 2^18 in a
-// 128 KB window. Both table loads run, so the select can be a conditional
-// move: offset values fall either side of 256 at random, where a branch
-// mispredicts.
-fn offset_code(v: i64) -> i64 {
+inline fn offset_code(v: i64) -> i64 {
     let lo = LOG2[v & 255];
     let hi = 8 + LOG2_HI[(v >> 8) & 1023];
     return if v >= 256 { hi } else { lo };
@@ -740,7 +731,7 @@ let ZSTD_PREDEF = [fse_table(LL_NORM, 6), fse_table(OF_NORM, 5), fse_table(ML_NO
 
 // Codes symbol s before state v of t: the bits it writes, v's low ones, and
 // the state it moves to.
-fn fse_step(t: Fse&, v: i64, s: i64) -> i64, i64 {
+inline fn fse_step(t: Fse&, v: i64, s: i64) -> i64, i64 {
     let n = (v + t.dnb[s]) >> 16;
     return n, t.next[(v >> n) + t.dfs[s]];
 }
@@ -770,7 +761,7 @@ fn seq_bits(e: ZstdEncoder&, tl: Fse&, to: Fse&, tm: Fse&) -> i64 {
 
 // Sequence i's extra bits: its literal length's, match length's, and
 // offset's, and how many of each.
-fn seq_extra(e: ZstdEncoder&, i: i64) -> u64, i64, u64, i64, u64, i64 {
+inline fn seq_extra(e: ZstdEncoder&, i: i64) -> u64, i64, u64, i64, u64, i64 {
     let s = e.seqs[i];
     let lc = e.llc[i] as i64;
     let mc = e.mlc[i] as i64;
@@ -865,6 +856,6 @@ fn zstd_stored(out: u8[>..]&, data: const u8[:], run: bool, last: bool) {
     }
 }
 
-fn put_le24(out: u8[>..]&, v: i64) {
+inline fn put_le24(out: u8[>..]&, v: i64) {
     out.append([v as! u8, (v >> 8) as! u8, (v >> 16) as! u8]);
 }

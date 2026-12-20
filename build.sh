@@ -23,11 +23,25 @@ unpack() {
     tar -xzf "$archive" -C "$stage"
 }
 
-pkg=goose-to-wasm-v2026.6-2-linux-x64
-unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-2/$pkg.tar.gz" \
-    657e8b1a0c5cda9d3ee6511df7162bd46efd991dbfda9a17d563f0ebea4c1228
-unpack "https://github.com/mewhhaha/wtime/releases/download/v0.14.0/wtime-aot-v0.14.0-x86_64-unknown-linux-gnu.tar.gz" \
-    a644f9a08e5052436e789c1bdd5c9bfed0be24699f2f9012e5482bda67516e44
+pkg=goose-to-wasm-v2026.6-11-linux-x64
+if [[ -n "${GOOSEW:-}" ]]; then
+    goosew_bin="$GOOSEW"
+elif [[ -x "$HOME/.local/opt/$pkg/bin/goosew" ]]; then
+    goosew_bin="$HOME/.local/opt/$pkg/bin/goosew"
+else
+    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-11/$pkg.tar.gz" \
+        03bb4290216171d92a93bb64f0231bc86b3941b0fdc831951495f32c4c0a9b20
+    goosew_bin="$stage/$pkg/bin/goosew"
+fi
+if [[ -n "${WTIME_AOT:-}" ]]; then
+    wtime_bin="$WTIME_AOT"
+elif [[ -x "$HOME/.local/opt/wtime-v0.18.4/wtime-aot" ]]; then
+    wtime_bin="$HOME/.local/opt/wtime-v0.18.4/wtime-aot"
+else
+    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.4/wtime-aot-v0.18.4-x86_64-unknown-linux-gnu.tar.gz" \
+        ba500fc871c266666832b08ac325ab6297c5c53a407a7fda4908eeb366d796ad
+    wtime_bin="$stage/wtime-aot"
+fi
 
 if [[ $# == 0 ]]; then set -- encode; fi
 for target in "$@"; do
@@ -36,7 +50,7 @@ for target in "$@"; do
         /*.goose) source="$target"; target=${source##*/}; target=${target%.goose} ;;
         *) echo "expected encode, frames, decode or absolute .goose path" >&2; exit 2 ;;
     esac
-    "$stage/$pkg/bin/goosew" "$source" --target wasm-direct \
+    "$goosew_bin" "$source" --target wasm-direct \
         --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
-    "$stage/wtime-aot" "build/$target.wasm" --backend x64 -o "build/$target.elf"
+    "$wtime_bin" "build/$target.wasm" --backend x64 --guard-pages -o "build/$target.elf"
 done

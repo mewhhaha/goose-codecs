@@ -27,8 +27,6 @@ struct Group {
     left: i64 = 0,
     trees: i64 = 1,
     base: i64 = 0,
-    switch_tree: Tree = Tree {},
-    length_tree: Tree = Tree {},
 }
 
 root struct Reader {
@@ -42,14 +40,18 @@ root struct Reader {
     history: u8[>..] = [],
     window: i64 = 0,
     head: i64 = 0,
+    prev1: u8 = 0,
+    prev2: u8 = 0,
     recent: i64[4] = [4,11,15,16],
     groups: Group[3] = [Group {}; 3],
+    group_trees: Tree[>..] = [],
     gi: i64 = 0,
     post: i64 = 0,
     direct: i64 = 0,
-    modes: i64[256] = [0; 256],
-    maps: u8[17408] = [0; 17408],
-    map_tree: Tree = Tree {},
+    modes: u8[256] = [0; 256],
+    maps: u8[>..] = [],
+    dist_map_base: i64 = 0,
+    map_tree: Tree[>..] = [],
     map_at: i64 = 0,
     map_end: i64 = 0,
     rle: i64 = 0,
@@ -67,45 +69,57 @@ let BLOCK_BASE: i64[26] = [1,5,9,13,17,25,33,41,49,65,81,97,113,145,177,209,
     241,305,369,497,753,1265,2289,4337,8433,16625];
 let BLOCK_BITS: i64[26] = [2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,7,8,9,10,11,12,13,24];
 
-fn block_length(b: Input&, g: const Group&) -> i64 {
-    let id = symbol(b,g.length_tree);
-    return BLOCK_BASE[id] + take(b,BLOCK_BITS[id]);
+fn block_length(b: Input&, lt: const Tree&) -> i64 {
+    let id = symbol(b, lt);
+    return BLOCK_BASE[id] + take(b, BLOCK_BITS[id]);
 }
 
-// Each block type has its own history of the last two block switches.
-fn switch_block(b: Input&, g: Group&) -> bool {
-    if g.left != 0 { return true; }
-    let code = symbol(b,g.switch_tree);
-    let count = block_length(b,g);
-    if b.short { return false; }
-    let next = if code == 0 { g.previous } else if code == 1 { g.current+1 } else { code-2 };
-    g.previous = g.current;
-    g.current = next % g.types;
-    g.left = count;
+fn switch_block(r: Reader&, gi: i64) -> bool {
+    if r.groups[gi].left != 0 { return true; }
+    let code = symbol(r.bits, r.group_trees[gi * 2]);
+    let count = block_length(r.bits, r.group_trees[gi * 2 + 1]);
+    if r.bits.short { return false; }
+    let next = if code == 0 { r.groups[gi].previous } else if code == 1 { r.groups[gi].current + 1 } else { code - 2 };
+    r.groups[gi].previous = r.groups[gi].current;
+    r.groups[gi].current = next % r.groups[gi].types;
+    r.groups[gi].left = count;
     return true;
 }
 
-fn block_group(b: Input&, g: Group&) -> bool {
-    g.types = count_code(b);
-    g.current = 0;
-    g.previous = 1;
-    g.left = 1 << 30;
-    if g.types > 1 {
-        if !tree(b,g.switch_tree,g.types+2) || !tree(b,g.length_tree,26) { return false; }
-        g.left = block_length(b,g);
+fn block_group(r: Reader&, gi: i64) -> bool {
+    let types = count_code(r.bits);
+    r.groups[gi].types = types;
+    r.groups[gi].current = 0;
+    r.groups[gi].previous = 1;
+    r.groups[gi].left = 1 << 30;
+    if types > 1 {
+        if r.group_trees.len == 0 { r.group_trees.resize(6, Tree {}); }
+        if !tree(r.bits, r.group_trees[gi * 2], types + 2) || !tree(r.bits, r.group_trees[gi * 2 + 1], 26) { return false; }
+        r.groups[gi].left = block_length(r.bits, r.group_trees[gi * 2 + 1]);
     }
-    return !b.short;
+    return !r.bits.short;
 }
 
 fn begin_map(r: Reader&) -> bool {
     let count = count_code(r.bits);
-    let rle = if count > 1 && take(r.bits,1) != 0 { take(r.bits,4)+1 } else { 0 };
+    let rle = if count > 1 && take(r.bits, 1) != 0 { take(r.bits, 4) + 1 } else { 0 };
     if r.bits.short { return false; }
-    if count > 1 && !tree(r.bits,r.map_tree,count+rle) { return false; }
+    if count > 1 {
+        if r.map_tree.len == 0 { r.map_tree.resize(1, Tree {}); }
+        if !tree(r.bits, r.map_tree[0], count + rle) { return false; }
+    }
     r.rle = rle;
     r.groups[r.gi].trees = count;
-    r.map_at = if r.gi == 0 { 0 } else { 16384 };
-    r.map_end = r.map_at + r.groups[r.gi].types*(if r.gi == 0 { 64 } else { 4 });
+    if r.gi == 0 {
+        r.map_at = 0;
+        r.map_end = r.groups[0].types * 64;
+        r.dist_map_base = r.map_end;
+        if r.maps.len < r.map_end { r.maps.resize(r.map_end, 0); }
+    } else {
+        r.map_at = r.dist_map_base;
+        r.map_end = r.dist_map_base + r.groups[2].types * 4;
+        if r.maps.len < r.map_end { r.maps.resize(r.map_end, 0); }
+    }
     if count == 1 {
         for i in r.map_at..r.map_end { r.maps[i] = 0; }
         r.map_at = r.map_end;
@@ -116,22 +130,22 @@ fn begin_map(r: Reader&) -> bool {
 
 fn map_item(r: Reader&) -> bool {
     if r.map_at < r.map_end {
-        let sym = symbol(r.bits,r.map_tree);
+        let sym = symbol(r.bits, r.map_tree[0]);
         let run = sym > 0 && sym <= r.rle;
-        let n = if run { (1 << sym) + take(r.bits,sym) } else { 1 };
-        if r.bits.short || n > r.map_end-r.map_at { return false; }
-        let value = if sym > r.rle { sym-r.rle } else { 0 };
+        let n = if run { (1 << sym) + take(r.bits, sym) } else { 1 };
+        if r.bits.short || n > r.map_end - r.map_at { return false; }
+        let value = if sym > r.rle { sym - r.rle } else { 0 };
         for _ in n { r.maps[r.map_at] = value as u8; r.map_at += 1; }
         return true;
     }
-    if r.groups[r.gi].trees > 1 && take(r.bits,1) != 0 {
+    if r.groups[r.gi].trees > 1 && take(r.bits, 1) != 0 {
         var order: u8[256] = [0; 256];
         for i in 256 { order[i] = i as u8; }
-        let start = if r.gi == 0 { 0 } else { 16384 };
+        let start = if r.gi == 0 { 0 } else { r.dist_map_base };
         for i in start..r.map_end {
             var index = r.maps[i] as i64;
             let id = order[index];
-            while index > 0 { order[index] = order[index-1]; index -= 1; }
+            while index > 0 { order[index] = order[index - 1]; index -= 1; }
             order[0] = id;
             r.maps[i] = id;
         }
@@ -145,7 +159,7 @@ fn map_item(r: Reader&) -> bool {
             r.groups[i].base = count;
             count += r.groups[i].trees;
         }
-        r.trees.resize(count,Tree {});
+        r.trees.resize(count, Tree {});
         r.gi = 0;
         r.tree_at = 0;
         r.phase = TREES;
@@ -156,52 +170,52 @@ fn map_item(r: Reader&) -> bool {
 fn header(r: Reader&) -> bool {
     if r.phase == WINDOW {
         var w: i64 = 16;
-        if take(r.bits,1) != 0 {
-            let a = take(r.bits,3);
-            if a != 0 { w = 17+a; }
+        if take(r.bits, 1) != 0 {
+            let a = take(r.bits, 3);
+            if a != 0 { w = 17 + a; }
             else {
-                let c = take(r.bits,3);
+                let c = take(r.bits, 3);
                 if c == 1 { return false; }
-                w = if c == 0 { 17 } else { 8+c };
+                w = if c == 0 { 17 } else { 8 + c };
             }
         }
         if r.bits.short { return false; }
-        r.window = (1 << w)-16;
+        r.window = (1 << w) - 16;
         r.phase = META;
     } else if r.phase == META {
-        let last = take(r.bits,1) != 0;
-        if last && take(r.bits,1) != 0 {
+        let last = take(r.bits, 1) != 0;
+        if last && take(r.bits, 1) != 0 {
             if !align_zero(r.bits) || r.bits.short { return false; }
             r.phase = DONE;
             return true;
         }
-        let n = take(r.bits,2)+4;
+        let n = take(r.bits, 2) + 4;
         if n == 7 {
-            if take(r.bits,1) != 0 { return false; }
-            let width = take(r.bits,2);
-            let size = take(r.bits,width*8);
-            if width > 1 && (size >> (8*(width-1))) == 0 { return false; }
+            if take(r.bits, 1) != 0 { return false; }
+            let width = take(r.bits, 2);
+            let size = take(r.bits, width * 8);
+            if width > 1 && (size >> (8 * (width - 1))) == 0 { return false; }
             if !align_zero(r.bits) || r.bits.short { return false; }
-            r.remaining = if width == 0 { 0 } else { size+1 };
+            r.remaining = if width == 0 { 0 } else { size + 1 };
             r.phase = SKIP;
         } else {
-            let size = take(r.bits,n*4);
-            if n > 4 && (size >> (4*(n-1))) == 0 { return false; }
-            let plain = !last && take(r.bits,1) != 0;
+            let size = take(r.bits, n * 4);
+            if n > 4 && (size >> (4 * (n - 1))) == 0 { return false; }
+            let plain = !last && take(r.bits, 1) != 0;
             if (plain && !align_zero(r.bits)) || r.bits.short { return false; }
-            r.remaining = size+1;
+            r.remaining = size + 1;
             r.gi = 0;
             r.phase = if plain { PLAIN } else { BLOCKS };
         }
         r.last = last;
     } else if r.phase == BLOCKS {
-        if !block_group(r.bits,r.groups[r.gi]) { return false; }
+        if !block_group(r, r.gi) { return false; }
         r.gi += 1;
         if r.gi == 3 { r.phase = MODES; }
     } else if r.phase == MODES {
-        r.post = take(r.bits,2);
-        r.direct = take(r.bits,4) << r.post;
-        for i in r.groups[0].types { r.modes[i] = take(r.bits,2); }
+        r.post = take(r.bits, 2);
+        r.direct = take(r.bits, 4) << r.post;
+        for i in r.groups[0].types { r.modes[i] = take(r.bits, 2) as! u8; }
         if r.bits.short { return false; }
         r.gi = 0;
         r.phase = MAP;
@@ -211,8 +225,8 @@ fn header(r: Reader&) -> bool {
         return map_item(r);
     } else {
         let alphabet = if r.gi == 0 { 256 } else if r.gi == 1 { 704 }
-                       else { 16+r.direct+(48 << r.post) };
-        if !tree(r.bits,r.trees[r.tree_at],alphabet) { return false; }
+                       else { 16 + r.direct + (48 << r.post) };
+        if !tree(r.bits, r.trees[r.tree_at], alphabet) { return false; }
         r.tree_at += 1;
         if r.tree_at == r.groups[r.gi].base + r.groups[r.gi].trees {
             r.gi += 1;
@@ -223,21 +237,20 @@ fn header(r: Reader&) -> bool {
 }
 
 let CELLS: i64[11] = [0,1,0,1,8,9,2,16,10,17,18];
+let INSERT_BASE: i64[24] = [0,1,2,3,4,5,6,8,10,14,18,26,34,50,66,98,130,194,322,578,1090,2114,6210,22594];
 let INSERT_BITS: i64[24] = [0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,12,14,24];
+let COPY_BASE: i64[24] = [2,3,4,5,6,7,8,9,10,12,14,18,22,30,38,54,70,102,134,198,326,582,1094,2118];
 let COPY_BITS: i64[24] = [0,0,0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,24];
 
-fn command(r: Reader&) -> bool {
-    let id = r.groups[1].base+r.groups[1].current;
-    let code = symbol(r.bits,r.trees[id]);
+inline fn command(r: Reader&) -> bool {
+    let id = r.groups[1].base + r.groups[1].current;
+    let code = symbol(r.bits, r.trees[id]);
     let cell = CELLS[code >> 6];
     let ins = (cell & 24) + ((code >> 3) & 7);
     let copy = ((cell & 3) << 3) + (code & 7);
-    var n = take(r.bits,INSERT_BITS[ins]);
-    var length = 2+take(r.bits,COPY_BITS[copy]);
-    if r.bits.short { return false; }
-    for i in ins { n += 1 << INSERT_BITS[i]; }
-    for i in copy { length += 1 << COPY_BITS[i]; }
-    if n > r.remaining { return false; }
+    let n = INSERT_BASE[ins] + take(r.bits, INSERT_BITS[ins]);
+    let length = COPY_BASE[copy] + take(r.bits, COPY_BITS[copy]);
+    if r.bits.short || n > r.remaining { return false; }
     r.groups[1].left -= 1;
     r.insert = n;
     r.length = length;
@@ -246,50 +259,152 @@ fn command(r: Reader&) -> bool {
     return true;
 }
 
-fn back(r: const Reader&, distance: i64) -> u8 {
-    if distance > r.history.len { return 0; }
-    let at = r.head-distance;
-    return r.history[if at >= 0 { at } else { at+r.history.len }];
+inline fn prev_at(r: const Reader&, dst: const u8[:], at: i64) -> u8, u8 {
+    if at >= 2 { return dst[at - 1], dst[at - 2]; }
+    if at == 1 { return dst[0], r.prev1; }
+    return r.prev1, r.prev2;
 }
 
-fn emit(r: Reader&, dst: u8[:], at: i64&, byte: u8) {
-    dst[at] = byte;
-    at += 1;
-    if r.history.len < r.window { r.history.push(byte); }
-    else { r.history[r.head] = byte; }
-    r.head += 1;
-    if r.head == r.window { r.head = 0; }
-    r.remaining -= 1;
-    r.room -= 1;
+// Called ONCE per codecs::decode() call at exit (and skipped if phase == DONE).
+fn push_history(r: Reader&, src: const u8[:]) {
+    let n = src.len;
+    if n == 0 { return; }
+    if n >= 2 {
+        r.prev2 = src[n - 2];
+        r.prev1 = src[n - 1];
+    } else {
+        r.prev2 = r.prev1;
+        r.prev1 = src[0];
+    }
+    let win = r.window;
+    if n >= win {
+        if r.history.len < win { r.history.resize(win, 0); }
+        r.history[..win].move_from(src[n - win..n]);
+        r.head = 0;
+        return;
+    }
+    if r.history.len < win {
+        let grow = min(win - r.history.len, n);
+        r.history.append(src[..grow]);
+        r.head += grow;
+        if r.head == win { r.head = 0; }
+        let rem = n - grow;
+        if rem > 0 {
+            r.history[..rem].move_from(src[grow..n]);
+            r.head = rem;
+        }
+        return;
+    }
+    let first = min(n, win - r.head);
+    r.history[r.head..r.head + first].move_from(src[..first]);
+    if first < n {
+        let rem = n - first;
+        r.history[..rem].move_from(src[first..n]);
+        r.head = rem;
+    } else {
+        r.head += first;
+        if r.head == win { r.head = 0; }
+    }
 }
 
-fn distance(r: Reader&) -> bool {
+// Bulk copy `n` match bytes from dst[..at] and/or r.history into dst[at..at+n].
+// History is updated once at the end of codecs::decode().
+fn emit_copy(r: Reader&, dst: u8[:], at: i64&, dist: i64, n: i64) {
+    let start = at;
+    if dist <= start {
+        if dist >= n {
+            dst[start..start + n].move_from(dst[start - dist..start - dist + n]);
+        } else if dist == 1 {
+            let b = dst[start - 1];
+            let seed = min(n, 16);
+            var k: i64 = 0;
+            while k < seed { dst[start + k] = b; k += 1; }
+            var have = seed;
+            while have < n {
+                let step = min(have, n - have);
+                dst[start + have..start + have + step].move_from(dst[start..start + step]);
+                have += step;
+            }
+        } else {
+            dst[start..start + dist].move_from(dst[start - dist..start]);
+            var have = dist;
+            while have < n {
+                let step = min(have, n - have);
+                dst[start + have..start + have + step].move_from(dst[start..start + step]);
+                have += step;
+            }
+        }
+    } else {
+        let hist_dist = dist - start;
+        let from_hist = min(n, hist_dist);
+        let hlen = r.history.len;
+        var pos = r.head - hist_dist;
+        if pos < 0 { pos += hlen; }
+        var done: i64 = 0;
+        var rem = from_hist;
+        while rem > 0 {
+            let chunk = min(rem, hlen - pos);
+            dst[start + done..start + done + chunk].move_from(r.history[pos..pos + chunk]);
+            done += chunk;
+            rem -= chunk;
+            pos += chunk;
+            if pos == hlen { pos = 0; }
+        }
+        if done < n {
+            if dist == 1 {
+                let b = dst[start];
+                let seed = min(n - done, 16);
+                var k: i64 = 0;
+                while k < seed { dst[start + done + k] = b; k += 1; }
+                var have = done + seed;
+                while have < n {
+                    let step = min(have - done, n - have);
+                    dst[start + have..start + have + step].move_from(dst[start + done..start + done + step]);
+                    have += step;
+                }
+            } else {
+                while done < n {
+                    let src_p = start + done - dist;
+                    let step = min(dist, n - done);
+                    dst[start + done..start + done + step].move_from(dst[src_p..src_p + step]);
+                    done += step;
+                }
+            }
+        }
+    }
+    at = start + n;
+    r.remaining -= n;
+    r.room -= n;
+}
+
+inline fn distance(r: Reader&, at: i64) -> bool {
     var code: i64 = 0;
     if !r.implicit {
-        let ctx = min(3,r.length-2);
-        let id = r.groups[2].base + r.maps[16384+r.groups[2].current*4+ctx];
-        code = symbol(r.bits,r.trees[id]);
+        let ctx = min(3, r.length - 2);
+        let id = r.groups[2].base + (r.maps[r.dist_map_base + r.groups[2].current * 4 + ctx] as i64);
+        code = symbol(r.bits, r.trees[id]);
     }
     var dist: i64 = 0;
     if code < 4 { dist = r.recent[code]; }
     else if code < 16 {
-        let n = (code-4)%6;
-        let delta = (n >> 1)+1;
-        dist = r.recent[(code-4)/6] + (if (n & 1) == 0 { -delta } else { delta });
-    } else if code < 16+r.direct { dist = code-15; }
+        let n = (code - 4) % 6;
+        let delta = (n >> 1) + 1;
+        dist = r.recent[(code - 4) / 6] + (if (n & 1) == 0 { -delta } else { delta });
+    } else if code < 16 + r.direct { dist = code - 15; }
     else {
-        let index = code-16-r.direct;
+        let index = code - 16 - r.direct;
         let high = index >> r.post;
-        let low = index & ((1 << r.post)-1);
-        let n = (high >> 1)+1;
-        let base = ((2+(high & 1)) << n)-4;
-        dist = ((base+take(r.bits,n)) << r.post)+low+r.direct+1;
+        let low = index & ((1 << r.post) - 1);
+        let n = (high >> 1) + 1;
+        let base = ((2 + (high & 1)) << n) - 4;
+        dist = ((base + take(r.bits, n)) << r.post) + low + r.direct + 1;
     }
     if r.bits.short || dist <= 0 { return false; }
     if !r.implicit { r.groups[2].left -= 1; }
-    if dist > r.history.len {
+    let max_hist = min(r.window, r.history.len + at);
+    if dist > max_hist {
         r.transformed.clear();
-        if !word(r.length,dist-r.history.len-1,r.transformed) || r.transformed.len > r.remaining { return false; }
+        if !word(r.length, dist - max_hist - 1, r.transformed) || r.transformed.len > r.remaining { return false; }
         r.at = 0;
         r.phase = WORD;
     } else {
@@ -304,51 +419,399 @@ fn distance(r: Reader&) -> bool {
     return true;
 }
 
+inline fn fast_sym(t: const Tree&, bb: u64&, bc: i64&) -> i64 {
+    if t.single >= 0 { return t.single; }
+    let e = t.table[(bb & LUT_MASK) as i64];
+    let len = (e & 15) as i64;
+    if len != 15 && e != 0 {
+        bb >>= (len as u64);
+        bc -= len;
+        return (e >> 4) as i64;
+    }
+    let sym, slen = symbol_slow_bits(t, bb, bc);
+    if sym < 0 { return -1; }
+    bb >>= (slen as u64);
+    bc -= slen;
+    return sym;
+}
+
+// Fused 64-bit-bitbuffer COMMAND -> INSERT -> DISTANCE -> COPY loop.
+// Returns false ONLY on corrupt stream data.
+fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at: i64&) -> bool {
+    let ilen = in_bytes.len;
+    let dlen = dst.len;
+    var bp = bit_pos >> 3;
+    if bp + 12 > ilen { return true; }
+
+    var bb: u64 = 0;
+    var bc: i64 = 0;
+    let rem_shift = (bit_pos & 7) as u64;
+    // Prime 32 bits from bp and discard the already-consumed sub-byte bits.
+    bb = ((in_bytes[bp] as u64)
+        | ((in_bytes[bp + 1] as u64) << 8)
+        | ((in_bytes[bp + 2] as u64) << 16)
+        | ((in_bytes[bp + 3] as u64) << 24)) >> rem_shift;
+    bp += 4;
+    bc = 32 - (rem_shift as i64);
+
+    let cmd_tid = r.groups[1].base + r.groups[1].current;
+    let lit_single_tree = r.groups[0].trees == 1;
+    let lit_map_base = r.groups[0].current * 64;
+    let lit_tid0 = r.maps[lit_map_base] as i64;
+    let lit_mode = r.modes[r.groups[0].current] as i64;
+    let dist_base = r.groups[2].base;
+    let dist_map_off = r.dist_map_base + r.groups[2].current * 4;
+    let post = r.post;
+    let direct = r.direct;
+    let post_mask = (1 << post) - 1;
+    let win = r.window;
+    let hlen = r.history.len;
+
+    while r.remaining > 0 && at < dlen {
+        if r.phase == COMMAND {
+            if r.groups[1].left == 0 || bp + 12 > ilen { break; }
+            if bc < 32 {
+                bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                    | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                bp += 4; bc += 32;
+            }
+            let code = fast_sym(r.trees[cmd_tid], bb, bc);
+            if code < 0 { return false; }
+            let cell = CELLS[code >> 6];
+            let ins = (cell & 24) + ((code >> 3) & 7);
+            let copy = ((cell & 3) << 3) + (code & 7);
+            if bc < 32 {
+                bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                    | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                bp += 4; bc += 32;
+            }
+            let ib = INSERT_BITS[ins];
+            let n = INSERT_BASE[ins] + ((bb & (((1 as u64) << (ib as u64)) - 1)) as! i64);
+            bb >>= (ib as u64); bc -= ib;
+            if bc < 32 {
+                bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                    | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                bp += 4; bc += 32;
+            }
+            let cb = COPY_BITS[copy];
+            let length = COPY_BASE[copy] + ((bb & (((1 as u64) << (cb as u64)) - 1)) as! i64);
+            bb >>= (cb as u64); bc -= cb;
+            if n > r.remaining { return false; }
+            r.groups[1].left -= 1;
+            r.insert = n;
+            r.length = length;
+            r.implicit = code < 128;
+            r.phase = INSERT;
+        }
+
+        if r.phase == INSERT {
+            if r.insert > 0 {
+                let want = min(r.insert, min(dlen - at, r.groups[0].left));
+                if want == 0 { break; }
+                let start_at = at;
+                var done: i64 = 0;
+                if lit_single_tree {
+                    if r.trees[lit_tid0].single >= 0 {
+                        let b = r.trees[lit_tid0].single as! u8;
+                        while done < want { dst[start_at + done] = b; done += 1; }
+                    } else {
+                        while done < want {
+                            if bc < 16 {
+                                if bp + 4 > ilen { break; }
+                                bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                                    | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                                bp += 4; bc += 32;
+                            }
+                            let lit = fast_sym(r.trees[lit_tid0], bb, bc);
+                            if lit < 0 { return false; }
+                            dst[start_at + done] = lit as! u8;
+                            done += 1;
+                        }
+                    }
+                } else {
+                    var p1, p2 = prev_at(r, dst, start_at);
+                    while done < want {
+                        if bc < 16 {
+                            if bp + 4 > ilen { break; }
+                            bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                                | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                            bp += 4; bc += 32;
+                        }
+                        let ctx = context(lit_mode, p1, p2);
+                        let tid = r.maps[lit_map_base + ctx] as i64;
+                        let lit = fast_sym(r.trees[tid], bb, bc);
+                        if lit < 0 { return false; }
+                        let b = lit as! u8;
+                        dst[start_at + done] = b;
+                        p2 = p1;
+                        p1 = b;
+                        done += 1;
+                    }
+                }
+                at = start_at + done;
+                r.remaining -= done;
+                r.room -= done;
+                r.groups[0].left -= done;
+                r.insert -= done;
+                if r.insert > 0 { break; }
+            }
+            if r.remaining == 0 { break; }
+            r.phase = DISTANCE;
+        }
+
+        if r.phase == DISTANCE {
+            if (!r.implicit && r.groups[2].left == 0) || bp + 8 > ilen { break; }
+            var code: i64 = 0;
+            if !r.implicit {
+                if bc < 32 {
+                    bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                        | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                    bp += 4; bc += 32;
+                }
+                let ctx = min(3, r.length - 2);
+                let tid = dist_base + (r.maps[dist_map_off + ctx] as i64);
+                code = fast_sym(r.trees[tid], bb, bc);
+                if code < 0 { return false; }
+            }
+            var dist: i64 = 0;
+            if code < 4 { dist = r.recent[code]; }
+            else if code < 16 {
+                let n = (code - 4) % 6;
+                let delta = (n >> 1) + 1;
+                dist = r.recent[(code - 4) / 6] + (if (n & 1) == 0 { -delta } else { delta });
+            } else if code < 16 + direct { dist = code - 15; }
+            else {
+                let index = code - 16 - direct;
+                let high = index >> post;
+                let low = index & post_mask;
+                let nb = (high >> 1) + 1;
+                if bc < nb {
+                    bb |= ((in_bytes[bp] as u64) | ((in_bytes[bp + 1] as u64) << 8)
+                        | ((in_bytes[bp + 2] as u64) << 16) | ((in_bytes[bp + 3] as u64) << 24)) << (bc as u64);
+                    bp += 4; bc += 32;
+                }
+                let base = ((2 + (high & 1)) << nb) - 4;
+                let extra = (bb & (((1 as u64) << (nb as u64)) - 1)) as! i64;
+                bb >>= (nb as u64); bc -= nb;
+                dist = ((base + extra) << post) + low + direct + 1;
+            }
+            if dist <= 0 { return false; }
+            if !r.implicit { r.groups[2].left -= 1; }
+            let max_hist = min(win, hlen + at);
+            if dist > max_hist {
+                r.transformed.clear();
+                if !word(r.length, dist - max_hist - 1, r.transformed) || r.transformed.len > r.remaining { return false; }
+                r.at = 0;
+                r.phase = WORD;
+                break;
+            }
+            if r.length > r.remaining { return false; }
+            if code != 0 {
+                r.recent[3] = r.recent[2]; r.recent[2] = r.recent[1];
+                r.recent[1] = r.recent[0]; r.recent[0] = dist;
+            }
+            let n = min(dlen - at, r.length);
+            if n > 0 {
+                if dist <= at && dist >= n {
+                    dst[at..at + n].move_from(dst[at - dist..at - dist + n]);
+                    at += n;
+                    r.remaining -= n;
+                    r.room -= n;
+                } else {
+                    emit_copy(r, dst, at, dist, n);
+                }
+                r.length -= n;
+            }
+            if r.length == 0 {
+                r.phase = COMMAND;
+            } else {
+                r.distance = dist;
+                r.phase = COPY;
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    bit_pos = bp * 8 - bc;
+    return true;
+}
+
+// Fast literal run decoder (fallback for multi-block-type or tail of buffer).
+fn decode_literals(r: Reader&, dst: u8[:], at: i64&) -> bool {
+    let want = min(r.insert, min(dst.len - at, r.groups[0].left));
+    if want <= 0 { return true; }
+    let group_id = r.groups[0].current;
+    let start_at = at;
+    if r.groups[0].trees == 1 {
+        let id = r.maps[group_id * 64] as i64;
+        if r.trees[id].single >= 0 {
+            let b = r.trees[id].single as! u8;
+            var k: i64 = 0;
+            while k < want { dst[start_at + k] = b; k += 1; }
+            at = start_at + want;
+            r.remaining -= want;
+            r.room -= want;
+            r.groups[0].left -= want;
+            r.insert -= want;
+            return true;
+        }
+        var done: i64 = 0;
+        let total_bits = r.bits.bytes.len * 8;
+        var bit = r.bits.bit;
+        while done < want && bit + 24 <= total_bits {
+            let pos = bit >> 3;
+            let word = (r.bits.bytes[pos] as u64)
+                | ((r.bits.bytes[pos + 1] as u64) << 8)
+                | ((r.bits.bytes[pos + 2] as u64) << 16);
+            let bits = word >> ((bit & 7) as u64);
+            let e = r.trees[id].table[(bits & LUT_MASK) as i64];
+            let len = (e & 15) as i64;
+            if len != 15 && e != 0 {
+                dst[start_at + done] = (e >> 4) as! u8;
+                bit += len;
+                done += 1;
+            } else {
+                let sym, slen = symbol_slow_bits(r.trees[id], bits, total_bits - bit);
+                if sym < 0 { break; }
+                dst[start_at + done] = sym as! u8;
+                bit += slen;
+                done += 1;
+            }
+        }
+        if done > 0 {
+            r.bits.bit = bit;
+            at = start_at + done;
+            r.remaining -= done;
+            r.room -= done;
+            r.groups[0].left -= done;
+            r.insert -= done;
+            return true;
+        }
+        let lit = symbol(r.bits, r.trees[id]);
+        if r.bits.short { return false; }
+        dst[at] = lit as! u8;
+        at += 1;
+        r.remaining -= 1;
+        r.room -= 1;
+        r.groups[0].left -= 1;
+        r.insert -= 1;
+        return true;
+    }
+
+    let mode = r.modes[group_id] as i64;
+    let map_base = group_id * 64;
+    var p1, p2 = prev_at(r, dst, start_at);
+    var done: i64 = 0;
+    let total_bits = r.bits.bytes.len * 8;
+    var bit = r.bits.bit;
+    while done < want && bit + 24 <= total_bits {
+        let ctx = context(mode, p1, p2);
+        let tid = r.maps[map_base + ctx] as i64;
+        var lit: i64 = 0;
+        if r.trees[tid].single >= 0 {
+            lit = r.trees[tid].single;
+        } else {
+            let pos = bit >> 3;
+            let word = (r.bits.bytes[pos] as u64)
+                | ((r.bits.bytes[pos + 1] as u64) << 8)
+                | ((r.bits.bytes[pos + 2] as u64) << 16);
+            let bits = word >> ((bit & 7) as u64);
+            let e = r.trees[tid].table[(bits & LUT_MASK) as i64];
+            let len = (e & 15) as i64;
+            if len != 15 && e != 0 {
+                lit = (e >> 4) as i64;
+                bit += len;
+            } else {
+                let sym, slen = symbol_slow_bits(r.trees[tid], bits, total_bits - bit);
+                if sym < 0 { break; }
+                lit = sym;
+                bit += slen;
+            }
+        }
+        let b = lit as! u8;
+        dst[start_at + done] = b;
+        p2 = p1;
+        p1 = b;
+        done += 1;
+    }
+    if done > 0 {
+        r.bits.bit = bit;
+        at = start_at + done;
+        r.remaining -= done;
+        r.room -= done;
+        r.groups[0].left -= done;
+        r.insert -= done;
+        return true;
+    }
+    let np1, np2 = prev_at(r, dst, at);
+    let ctx = context(mode, np1, np2);
+    let id = r.maps[map_base + ctx] as i64;
+    let lit = symbol(r.bits, r.trees[id]);
+    if r.bits.short { return false; }
+    dst[at] = lit as! u8;
+    at += 1;
+    r.remaining -= 1;
+    r.room -= 1;
+    r.groups[0].left -= 1;
+    r.insert -= 1;
+    return true;
+}
+
 // Commit a switch independently so a short following symbol never double
 // consumes its type or length code. Only completed productions change output.
 fn step(r: Reader&, dst: u8[:], at: i64&) -> bool {
     if r.phase == PLAIN || r.phase == SKIP {
         if r.remaining > 0 {
-            let n = take(r.bits,8);
-            if r.bits.short { return false; }
-            if r.phase == SKIP { r.remaining -= 1; }
-            else { emit(r,dst,at,n as u8); }
+            let byte_pos = r.bits.bit >> 3;
+            let avail = r.bits.bytes.len - byte_pos;
+            if avail <= 0 { r.bits.short = true; return false; }
+            if r.phase == SKIP {
+                let n = min(r.remaining, avail);
+                r.bits.bit += n * 8;
+                r.remaining -= n;
+                return true;
+            }
+            let n = min(r.remaining, min(dst.len - at, avail));
+            dst[at..at + n].move_from(r.bits.bytes[byte_pos..byte_pos + n]);
+            r.bits.bit += n * 8;
+            at += n;
+            r.remaining -= n;
+            r.room -= n;
             return true;
         }
     } else if r.phase < COMMAND {
         return header(r);
     } else if r.remaining > 0 {
         if r.phase == COMMAND {
-            if r.groups[1].left == 0 { return switch_block(r.bits,r.groups[1]); }
+            if r.groups[1].left == 0 { return switch_block(r, 1); }
             return command(r);
         }
         if r.phase == INSERT {
             if r.insert == 0 { r.phase = DISTANCE; return true; }
-            if r.groups[0].left == 0 { return switch_block(r.bits,r.groups[0]); }
-            let group_id = r.groups[0].current;
-            let ctx = context(r.modes[group_id],back(r,1),back(r,2));
-            let id = r.maps[group_id*64+ctx];
-            let lit = symbol(r.bits,r.trees[id]);
-            if r.bits.short { return false; }
-            emit(r,dst,at,lit as u8);
-            r.groups[0].left -= 1;
-            r.insert -= 1;
-            return true;
+            if r.groups[0].left == 0 { return switch_block(r, 0); }
+            return decode_literals(r, dst, at);
         }
         if r.phase == DISTANCE {
-            if !r.implicit && r.groups[2].left == 0 { return switch_block(r.bits,r.groups[2]); }
-            return distance(r);
+            if !r.implicit && r.groups[2].left == 0 { return switch_block(r, 2); }
+            return distance(r, at);
         }
         if r.phase == WORD {
-            while at < dst.len && r.at < r.transformed.len {
-                emit(r,dst,at,r.transformed[r.at]); r.at += 1;
+            let n = min(dst.len - at, r.transformed.len - r.at);
+            if n > 0 {
+                dst[at..at + n].move_from(r.transformed[r.at..r.at + n]);
+                at += n;
+                r.at += n;
+                r.remaining -= n;
+                r.room -= n;
             }
             if r.at == r.transformed.len { r.phase = COMMAND; }
         } else {
-            while at < dst.len && r.length > 0 {
-                let byte = back(r,r.distance);
-                emit(r,dst,at,byte);
-                r.length -= 1;
+            let n = min(dst.len - at, r.length);
+            if n > 0 {
+                emit_copy(r, dst, at, r.distance, n);
+                r.length -= n;
             }
             if r.length == 0 { r.phase = COMMAND; }
         }
@@ -363,13 +826,13 @@ fn step(r: Reader&, dst: u8[:], at: i64&) -> bool {
 
 fn refill(b: Input&, src: const u8[:]) -> i64 {
     let drop = b.bit >> 3;
-    let keep = b.bytes.len-drop;
+    let keep = b.bytes.len - drop;
     if drop > 0 {
-        for i in keep { b.bytes[i] = b.bytes[i+drop]; }
+        if keep > 0 { b.bytes[..keep].move_from(b.bytes[drop..drop + keep]); }
         b.bytes.resize(keep);
         b.bit &= 7;
     }
-    let n = min(src.len,8192-keep);
+    let n = min(src.len, 4096 - keep);
     b.bytes.append(src[..n]);
     b.short = false;
     return n;

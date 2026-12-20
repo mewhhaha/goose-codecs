@@ -86,7 +86,7 @@ fn fse_build(f: Fse&, norm: const i64[:], log: i64) {
 
 // A coder's first state for symbol s, which a stream ends with whole, so any
 // of s's would do: the one that codes s before a decoder's state 0.
-fn fse_first(f: Fse&, s: i64) -> i64 {
+inline fn fse_first(f: Fse&, s: i64) -> i64 {
     let v = 1 << f.log;
     return f.next[(v >> ((v + f.dnb[s]) >> 16)) + f.dfs[s]];
 }
@@ -210,7 +210,7 @@ struct Bits {
     buf: u8[256],
 }
 
-fn bits_put(b: Bits&, v: i64, n: i64) {
+inline fn bits_put(b: Bits&, v: i64, n: i64) {
     b.acc |= (v as! u64) << b.n;
     b.n += n;
     while b.n >= 8 {
@@ -222,7 +222,7 @@ fn bits_put(b: Bits&, v: i64, n: i64) {
 }
 
 // Pads the bits to a byte.
-fn bits_end(b: Bits&) {
+inline fn bits_end(b: Bits&) {
     if b.n > 0 {
         b.buf[b.o] = b.acc as! u8;
         b.o++;

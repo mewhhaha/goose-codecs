@@ -3,11 +3,9 @@ namespace codeczs;
 
 import std;
 
-let STAGE = 4096;
+let STAGE = 512;
 
-// The base-2 logarithm of a distance, rounded down, from a table, as the
-// length and distance codes are (docs/decisions.md).
-fn log2(d: i64) -> i64 {
+inline fn log2(d: i64) -> i64 {
     return if d >= 256 { 8 + LOG2[(d >> 8) & 255] } else { LOG2[d & 255] };
 }
 
@@ -21,10 +19,17 @@ fn log2_tab() -> i64[256] {
 
 inline fn load32(s: const u8[:], i: i64) -> u32 {
     let c = s[i..i + 4];
-    return c[0] | (c[1] as u32) << 8 | (c[2] as u32) << 16 | (c[3] as u32) << 24;
+    return (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16) | ((c[3] as u32) << 24);
 }
 
-fn put_le64(b: u8[:], v: u64) {
+inline fn load64(s: const u8[:], i: i64) -> u64 {
+    let c = s[i..i + 8];
+    return (c[0] as u64) | ((c[1] as u64) << 8) | ((c[2] as u64) << 16) | ((c[3] as u64) << 24) |
+           ((c[4] as u64) << 32) | ((c[5] as u64) << 40) | ((c[6] as u64) << 48) |
+           ((c[7] as u64) << 56);
+}
+
+inline fn put_le64(b: u8[:], v: u64) {
     b[0] = v as! u8;
     b[1] = (v >> 8) as! u8;
     b[2] = (v >> 16) as! u8;
@@ -35,22 +40,25 @@ fn put_le64(b: u8[:], v: u64) {
     b[7] = (v >> 56) as! u8;
 }
 
-fn put_le16(out: u8[>..]&, v: u16) {
+inline fn put_le16(out: u8[>..]&, v: u16) {
     out.push(v as! u8);
     out.push((v >> 8) as! u8);
 }
 
-fn put_le32(out: u8[>..]&, v: u32) {
-    for i in 4 { out.push((v >> (8 * i)) as! u8); }
+inline fn put_le32(out: u8[>..]&, v: u32) {
+    out.push(v as! u8);
+    out.push((v >> 8) as! u8);
+    out.push((v >> 16) as! u8);
+    out.push((v >> 24) as! u8);
 }
 
 // XXH64 with seed 0, as zstd's content checksum (RFC 8878 §3.1.1), kept across
 // calls: 32-byte stripes in four lanes, and the bytes of a partial stripe held.
-let XXH_P1: u64 = 0x9E3779B185EBCA87;
-let XXH_P2: u64 = 0xC2B2AE3D27D4EB4F;
-let XXH_P3: u64 = 0x165667B19E3779F9;
-let XXH_P4: u64 = 0x85EBCA77C2B2AE63;
-let XXH_P5: u64 = 0x27D4EB2F165667C5;
+const XXH_P1: u64 = 0x9E3779B185EBCA87;
+const XXH_P2: u64 = 0xC2B2AE3D27D4EB4F;
+const XXH_P3: u64 = 0x165667B19E3779F9;
+const XXH_P4: u64 = 0x85EBCA77C2B2AE63;
+const XXH_P5: u64 = 0x27D4EB2F165667C5;
 
 struct Xxh64 {
     v1: u64 = XXH_P1 + XXH_P2,
@@ -59,10 +67,10 @@ struct Xxh64 {
     v4: u64 = 0 - XXH_P1,
     total: u64 = 0,
     nbuf: i64 = 0,
-    buf: u8[32],
+    buf: u8[32] = [0; 32],
 }
 
-fn xxh64_reset(x: Xxh64&) {
+inline fn xxh64_reset(x: Xxh64&) {
     x.v1 = XXH_P1 + XXH_P2;
     x.v2 = XXH_P2;
     x.v3 = 0;
@@ -71,12 +79,20 @@ fn xxh64_reset(x: Xxh64&) {
     x.nbuf = 0;
 }
 
+inline fn rotl64(v: u64, r: u64) -> u64 {
+    return (v << r) | (v >> (64 - r));
+}
+
+inline fn xxh64_round(acc: u64, v: u64) -> u64 {
+    return rotl64(acc + v * XXH_P2, 31) * XXH_P1;
+}
+
 fn xxh64_update(x: Xxh64&, data: const u8[:]) {
     x.total += data.len as! u64;
     var at = 0;
     if x.nbuf > 0 {
         at = min(32 - x.nbuf, data.len);
-        copy_from(x.buf[x.nbuf..x.nbuf + at], data[..at]);
+        x.buf[x.nbuf..x.nbuf + at].move_from(data[..at]);
         x.nbuf += at;
         guard x.nbuf == 32 else { return; }
         let b = x.buf;
@@ -84,25 +100,39 @@ fn xxh64_update(x: Xxh64&, data: const u8[:]) {
         x.nbuf = 0;
     }
     let whole = (data.len - at) & ~31;
-    xxh64_stripes(x, data[at..at + whole]);
-    at += whole;
-    copy_from(x.buf[..data.len - at], data[at..]);
-    x.nbuf = data.len - at;
+    if whole > 0 {
+        xxh64_stripes(x, data[at..at + whole]);
+        at += whole;
+    }
+    let rem = data.len - at;
+    if rem > 0 {
+        x.buf[..rem].move_from(data[at..]);
+    }
+    x.nbuf = rem;
 }
 
-// Takes data, a whole number of stripes, into the four lanes.
 fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
     var v1 = x.v1;
     var v2 = x.v2;
     var v3 = x.v3;
     var v4 = x.v4;
-    var i = 0;
-    while i + 32 <= data.len {
+    let dlen = data.len;
+    var i: i64 = 0;
+    while i + 32 <= dlen {
         let s = data[i..i + 32];
-        v1 = xxh64_round(v1, load64(s, 0));
-        v2 = xxh64_round(v2, load64(s, 8));
-        v3 = xxh64_round(v3, load64(s, 16));
-        v4 = xxh64_round(v4, load64(s, 24));
+        assert(s.len == 32);
+        let w1 = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24) |
+                 ((s[4] as u64) << 32) | ((s[5] as u64) << 40) | ((s[6] as u64) << 48) | ((s[7] as u64) << 56);
+        let w2 = (s[8] as u64) | ((s[9] as u64) << 8) | ((s[10] as u64) << 16) | ((s[11] as u64) << 24) |
+                 ((s[12] as u64) << 32) | ((s[13] as u64) << 40) | ((s[14] as u64) << 48) | ((s[15] as u64) << 56);
+        let w3 = (s[16] as u64) | ((s[17] as u64) << 8) | ((s[18] as u64) << 16) | ((s[19] as u64) << 24) |
+                 ((s[20] as u64) << 32) | ((s[21] as u64) << 40) | ((s[22] as u64) << 48) | ((s[23] as u64) << 56);
+        let w4 = (s[24] as u64) | ((s[25] as u64) << 8) | ((s[26] as u64) << 16) | ((s[27] as u64) << 24) |
+                 ((s[28] as u64) << 32) | ((s[29] as u64) << 40) | ((s[30] as u64) << 48) | ((s[31] as u64) << 56);
+        v1 = xxh64_round(v1, w1);
+        v2 = xxh64_round(v2, w2);
+        v3 = xxh64_round(v3, w3);
+        v4 = xxh64_round(v4, w4);
         i += 32;
     }
     x.v1 = v1;
@@ -114,9 +144,10 @@ fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
 fn xxh64_digest(x: const Xxh64&) -> u64 {
     var h = if x.total >= 32 {
         var m = rotl64(x.v1, 1) + rotl64(x.v2, 7) + rotl64(x.v3, 12) + rotl64(x.v4, 18);
-        for v in [x.v1, x.v2, x.v3, x.v4] {
-            m = (m ^ xxh64_round(0, v)) * XXH_P1 + XXH_P4;
-        }
+        m = (m ^ xxh64_round(0, x.v1)) * XXH_P1 + XXH_P4;
+        m = (m ^ xxh64_round(0, x.v2)) * XXH_P1 + XXH_P4;
+        m = (m ^ xxh64_round(0, x.v3)) * XXH_P1 + XXH_P4;
+        m = (m ^ xxh64_round(0, x.v4)) * XXH_P1 + XXH_P4;
         m
     } else {
         x.v3 + XXH_P5
@@ -130,12 +161,12 @@ fn xxh64_digest(x: const Xxh64&) -> u64 {
         i += 8;
     }
     if i + 4 <= rest.len {
-        h ^= load32(rest, i) * XXH_P1;
+        h ^= (load32(rest, i) as u64) * XXH_P1;
         h = rotl64(h, 23) * XXH_P2 + XXH_P3;
         i += 4;
     }
     for b in rest[i..] {
-        h ^= b * XXH_P5;
+        h ^= (b as u64) * XXH_P5;
         h = rotl64(h, 11) * XXH_P1;
     }
     h ^= h >> 33;
@@ -146,24 +177,8 @@ fn xxh64_digest(x: const Xxh64&) -> u64 {
     return h;
 }
 
-// XXH64 of data whole, with seed 0.
 fn xxh64(data: const u8[:]) -> u64 {
     var x = Xxh64 { .. };
     xxh64_update(x, data);
     return xxh64_digest(x);
-}
-
-fn xxh64_round(acc: u64, v: u64) -> u64 {
-    return rotl64(acc + v * XXH_P2, 31) * XXH_P1;
-}
-
-fn rotl64(v: u64, r: u64) -> u64 {
-    return v << r | v >> (64 - r);
-}
-
-fn load64(s: const u8[:], i: i64) -> u64 {
-    let c = s[i..i + 8];
-    return c[0] | (c[1] as u64) << 8 | (c[2] as u64) << 16 | (c[3] as u64) << 24 |
-           (c[4] as u64) << 32 | (c[5] as u64) << 40 | (c[6] as u64) << 48 |
-           (c[7] as u64) << 56;
 }

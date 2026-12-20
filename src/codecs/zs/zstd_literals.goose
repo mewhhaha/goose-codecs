@@ -44,38 +44,49 @@ fn plan_literals(lits: const u8[:], l: ZstdLits&) {
     l.lh = if n < 32 { 1 } else if n < 4096 { 2 } else { 3 };
     l.size = l.lh + n;
     guard n > 1 else { return; }
+    // Tiny literal runs (<= 64 bytes) rarely beat raw after the Huffman tree header.
+    if n <= 64 {
+        var same = true;
+        let b0 = lits[0];
+        var j = 1;
+        while j < n { if lits[j] != b0 { same = false; break; } j += 1; }
+        if same {
+            l.kind = ZSTD_RLE;
+            l.rle = b0;
+            l.size = l.lh + 1;
+        }
+        return;
+    }
     l.nstreams = if n < 256 { 1 } else { 4 };
     let seg = if l.nstreams == 1 { n } else { (n + 3) / 4 };
 
-    // Each stream's byte counts, at hist[256 * k]. Bytes are counted 4 at a
-    // time in 4 tables, so a run of one byte doesn't make each count wait for
-    // the one before.
     var hist: u32[1024] = [0; 1024];
     var freq: u32[256] = [0; 256];
-    var c0: u32[256] = [0; 256];
-    var c1: u32[256] = [0; 256];
-    var c2: u32[256] = [0; 256];
-    var c3: u32[256] = [0; 256];
     for k in l.nstreams {
         let run = lits[k * seg..min((k + 1) * seg, n)];
+        let hbase = k << 8;
         var q = 0;
-        while q + 4 <= run.len {
-            c0[run[q]]++;
-            c1[run[q + 1]]++;
-            c2[run[q + 2]]++;
-            c3[run[q + 3]]++;
+        let rlen = run.len;
+        while q + 4 <= rlen {
+            hist[hbase + (run[q] as i64)] += 1;
+            hist[hbase + (run[q + 1] as i64)] += 1;
+            hist[hbase + (run[q + 2] as i64)] += 1;
+            hist[hbase + (run[q + 3] as i64)] += 1;
             q += 4;
         }
-        for b in run[q..] { c0[b]++; }
-        for x, b in c0 {
-            let c = x + c1[b] + c2[b] + c3[b];
-            hist[(k << 8) + b] = c;
-            freq[b] += c;
+        while q < rlen {
+            hist[hbase + (run[q] as i64)] += 1;
+            q += 1;
         }
-        for &x in c0 { x = 0; }
-        for &x in c1 { x = 0; }
-        for &x in c2 { x = 0; }
-        for &x in c3 { x = 0; }
+        var most_k: u32 = 0;
+        for b in 256 {
+            let c = hist[hbase + b];
+            freq[b] += c;
+            if c > most_k { most_k = c; }
+        }
+        if k == 0 && l.nstreams == 4 && seg >= 256 && most_k <= ((seg >> 7) + 4) as! u32 {
+            return;
+        }
     }
 
     var kinds = 0;
@@ -157,7 +168,7 @@ fn plan_huff_desc(l: ZstdLits&, top: i64, maxbits: i64) -> bool {
     let fse = put_weights_fse(ws, b) && b.o < 128 && (l.ndesc == 0 || 1 + b.o < l.ndesc);
     if fse {
         l.desc[0] = b.o as! u8;
-        copy_from(l.desc[1..1 + b.o], b.buf[..b.o]);
+        l.desc[1..1 + b.o].move_from(b.buf[..b.o]);
         l.ndesc = 1 + b.o;
     }
     guard l.ndesc > 0 else { return false; }
@@ -266,49 +277,49 @@ fn put_huff_stream(out: u8[>..]&, run: const u8[:], l: ZstdLits&, i: i64) {
     var sent = 0;
     var bits: u64 = 0;
     var nbits = 0;
-    // Four codes take at most 44 bits, so with the fewer than 8 left over
-    // they fit a u64, whose shifts stop short of 64.
     var q = run.len;
     while q >= 4 {
-        put_le64(buf[o..o + 8], bits);
-        o += nbits >> 3;
-        bits >>= nbits & ~7;
-        nbits &= 7;
-        if o >= STAGE {
-            out.append(buf[..o]);
-            sent += o;
-            o = 0;
+        let b3 = run[q - 1];
+        bits |= (l.code[b3] as u64) << (nbits as u64); nbits += l.len[b3] as i64;
+        let b2 = run[q - 2];
+        bits |= (l.code[b2] as u64) << (nbits as u64); nbits += l.len[b2] as i64;
+        if nbits >= 32 {
+            buf[o] = bits as! u8; buf[o + 1] = (bits >> 8) as! u8;
+            buf[o + 2] = (bits >> 16) as! u8; buf[o + 3] = (bits >> 24) as! u8;
+            o += 4; bits >>= 32; nbits -= 32;
         }
-        for t in 4 {
-            q--;
-            let b = run[q];
-            bits |= (l.code[b] as u64) << nbits;
-            nbits += l.len[b];
+        let b1 = run[q - 3];
+        bits |= (l.code[b1] as u64) << (nbits as u64); nbits += l.len[b1] as i64;
+        let b0 = run[q - 4];
+        bits |= (l.code[b0] as u64) << (nbits as u64); nbits += l.len[b0] as i64;
+        q -= 4;
+        if nbits >= 32 {
+            buf[o] = bits as! u8; buf[o + 1] = (bits >> 8) as! u8;
+            buf[o + 2] = (bits >> 16) as! u8; buf[o + 3] = (bits >> 24) as! u8;
+            o += 4; bits >>= 32; nbits -= 32;
+            if o >= STAGE { out.append(buf[..o]); sent += o; o = 0; }
         }
-    }
-    put_le64(buf[o..o + 8], bits);
-    o += nbits >> 3;
-    bits >>= nbits & ~7;
-    nbits &= 7;
-    if o >= STAGE {
-        out.append(buf[..o]);
-        sent += o;
-        o = 0;
     }
     while q > 0 {
-        q--;
+        q -= 1;
         let b = run[q];
-        bits |= (l.code[b] as u64) << nbits;
-        nbits += l.len[b];
+        bits |= (l.code[b] as u64) << (nbits as u64);
+        nbits += l.len[b] as i64;
+        if nbits >= 32 {
+            buf[o] = bits as! u8; buf[o + 1] = (bits >> 8) as! u8;
+            buf[o + 2] = (bits >> 16) as! u8; buf[o + 3] = (bits >> 24) as! u8;
+            o += 4; bits >>= 32; nbits -= 32;
+            if o >= STAGE { out.append(buf[..o]); sent += o; o = 0; }
+        }
     }
-    put_le64(buf[o..o + 8], bits);
-    o += nbits >> 3;
-    bits >>= nbits & ~7;
-    nbits &= 7;
-    bits |= (1 as u64) << nbits;
-    nbits++;
-    put_le64(buf[o..o + 8], bits);
-    o += (nbits + 7) >> 3;
+    bits |= (1 as u64) << (nbits as u64);
+    nbits += 1;
+    while nbits > 0 {
+        buf[o] = bits as! u8;
+        o += 1;
+        bits >>= 8;
+        nbits -= 8;
+    }
     out.append(buf[..o]);
     assert(sent + o == l.bytes[i]);
 }

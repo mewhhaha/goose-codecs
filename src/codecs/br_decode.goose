@@ -23,6 +23,7 @@ fn decode(d: brread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
     fn result(rc: i64) -> i64 {
         d.wire_left -= ip;
         if rc < 0 { d.error = rc; }
+        else if op > 0 && d.phase != brread::DONE { brread::push_history(d, dst[..op]); }
         return rc;
     }
     loop {
@@ -32,6 +33,48 @@ fn decode(d: brread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
         }
         if op == dst.len { return ip, op, result(DRAIN); }
         if d.remaining > d.room && d.phase != brread::SKIP { return ip, op, result(LIMIT); }
+        // Fast direct zero-bounce copy for aligned PLAIN blocks when input buffer is empty.
+        if d.phase == brread::PLAIN && d.remaining > 0 && d.bits.bit == d.bits.bytes.len * 8 && ip < src.len {
+            let n = min(d.remaining, min(dst.len - op, src.len - ip));
+            dst[op..op + n].move_from(src[ip..ip + n]);
+            ip += n;
+            op += n;
+            d.remaining -= n;
+            d.room -= n;
+            continue;
+        }
+        // Fast fused 64-bit-bitbuffer COMMAND/INSERT/DISTANCE/COPY loop.
+        if d.remaining > 0 && d.phase >= brread::COMMAND && d.phase <= brread::DISTANCE {
+            let avail_buf = d.bits.bytes.len - (d.bits.bit >> 3);
+            if avail_buf >= 12 {
+                let old_bit = d.bits.bit;
+                let old_op = op;
+                if !brread::decode_fast(d, d.bits.bytes, d.bits.bit, dst, op) {
+                    return ip, op, result(CORRUPT);
+                }
+                if d.bits.bit != old_bit || op != old_op { continue; }
+            } else if d.bits.bit == d.bits.bytes.len * 8 && src.len - ip >= 12 {
+                var sbit = ip * 8;
+                let old_sbit = sbit;
+                let old_op = op;
+                if !brread::decode_fast(d, src, sbit, dst, op) {
+                    return ip, op, result(CORRUPT);
+                }
+                if sbit != old_sbit || op != old_op {
+                    let byte_adv = sbit >> 3;
+                    let rem_bits = sbit & 7;
+                    if rem_bits == 0 {
+                        ip = byte_adv;
+                    } else {
+                        d.bits.bytes.clear();
+                        d.bits.bit = rem_bits;
+                        let n = brread::refill(d.bits, src[byte_adv..]);
+                        ip = byte_adv + n;
+                    }
+                    continue;
+                }
+            }
+        }
         let checkpoint = d.bits.bit;
         if !brread::step(d,dst,op) {
             if !d.bits.short { return ip, op, result(CORRUPT); }

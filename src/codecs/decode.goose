@@ -44,7 +44,7 @@ struct Decoder {
     error: i64 = 0,
 }
 
-fn decoder(kind: i64, max_input: i64, max_output: i64) -> Decoder {
+inline fn decoder(kind: i64, max_input: i64, max_output: i64) -> Decoder {
     let valid = (kind == RAW || kind == GZIP || kind == ZLIB) && max_input >= 0 && max_output >= 0;
     return Decoder {
         kind: kind, wire_left: max_input, room: max_output, reader: codecdf::inflate_reader(),

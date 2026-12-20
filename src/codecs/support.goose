@@ -3,47 +3,68 @@
 namespace codecdf;
 
 import std;
+import binary;
 
 let ERR_ARGUMENT: i64 = -9;     // a bad argument: a level out of range, a call out of order
 
 // --- CRC-32 (IEEE 802.3, reflected, as gzip, zip and PNG use it) -----------
+// Sixteen u8-indexed 256-entry tables (slicing by 16). Indexing a fixed [256]
+// array by u8 allows goosew to omit array bounds checks completely.
 
-fn crc32_make_table() -> u32[2048] {
-    var t: u32[2048] = [0; 2048];
+fn crc32_slice_table(k: i64) -> u32[256] {
+    var base: u32[256] = [0; 256];
     for n in 256 {
         var c = n as! u32;
-        for k in 8 { c = if (c & 1) != 0 { 0xedb88320 ^ (c >> 1) } else { c >> 1 }; }
-        t[n] = c;
+        for _ in 8 { c = if (c & 1) != 0 { 0xedb88320 ^ (c >> 1) } else { c >> 1 }; }
+        base[n] = c;
     }
+    if k == 0 { return base; }
+    var t: u32[256] = [0; 256];
     for n in 256 {
-        var c = t[n];
-        for k in 1..8 {
-            c = t[c & 0xff] ^ (c >> 8);
-            t[k * 256 + n] = c;
-        }
+        var c = base[n];
+        for _ in k { c = base[(c & 0xff) as i64] ^ (c >> 8); }
+        t[n] = c;
     }
     return t;
 }
 
-// Eight tables of 256 (slicing by 8).
-let CRC32_TABLE: u32[2048] = crc32_make_table();
+let CRC0: u32[256] = crc32_slice_table(0);
+let CRC1: u32[256] = crc32_slice_table(1);
+let CRC2: u32[256] = crc32_slice_table(2);
+let CRC3: u32[256] = crc32_slice_table(3);
+let CRC4: u32[256] = crc32_slice_table(4);
+let CRC5: u32[256] = crc32_slice_table(5);
+let CRC6: u32[256] = crc32_slice_table(6);
+let CRC7: u32[256] = crc32_slice_table(7);
+let CRC8: u32[256] = crc32_slice_table(8);
+let CRC9: u32[256] = crc32_slice_table(9);
+let CRC10: u32[256] = crc32_slice_table(10);
+let CRC11: u32[256] = crc32_slice_table(11);
+let CRC12: u32[256] = crc32_slice_table(12);
+let CRC13: u32[256] = crc32_slice_table(13);
+let CRC14: u32[256] = crc32_slice_table(14);
+let CRC15: u32[256] = crc32_slice_table(15);
 
 // The CRC-32 of crc's data followed by p: crc32_update(0, a ++ b) ==
 // crc32_update(crc32_update(0, a), b). Start from 0.
 fn crc32_update(crc: u32, p: const u8[:]) -> u32 {
     var c = crc ^ 0xffffffff;
-    var i = 0;
+    var i: i64 = 0;
     let n = p.len;
-    while i + 8 <= n {
-        let a = c ^ (p[i] | (p[i + 1] as u32) << 8 | (p[i + 2] as u32) << 16 | (p[i + 3] as u32) << 24);
-        c = CRC32_TABLE[1792 + (a & 0xff)] ^ CRC32_TABLE[1536 + ((a >> 8) & 0xff)]
-          ^ CRC32_TABLE[1280 + ((a >> 16) & 0xff)] ^ CRC32_TABLE[1024 + (a >> 24)]
-          ^ CRC32_TABLE[768 + (p[i + 4] as i64)] ^ CRC32_TABLE[512 + (p[i + 5] as i64)]
-          ^ CRC32_TABLE[256 + (p[i + 6] as i64)] ^ CRC32_TABLE[p[i + 7]];
-        i += 8;
+    while i + 16 <= n {
+        let s = p[i..i + 16];
+        assert(s.len == 16);
+        let a = CRC15[(c as! u8) ^ s[0]]
+              ^ CRC14[((c >> 8) as! u8) ^ s[1]]
+              ^ CRC13[((c >> 16) as! u8) ^ s[2]]
+              ^ CRC12[((c >> 24) as! u8) ^ s[3]]
+              ^ CRC11[s[4]] ^ CRC10[s[5]] ^ CRC9[s[6]] ^ CRC8[s[7]];
+        c = a ^ CRC7[s[8]] ^ CRC6[s[9]] ^ CRC5[s[10]] ^ CRC4[s[11]]
+              ^ CRC3[s[12]] ^ CRC2[s[13]] ^ CRC1[s[14]] ^ CRC0[s[15]];
+        i += 16;
     }
     while i < n {
-        c = CRC32_TABLE[(c ^ p[i]) & 0xff] ^ (c >> 8);
+        c = CRC0[(c as! u8) ^ p[i]] ^ (c >> 8);
         i++;
     }
     return c ^ 0xffffffff;
@@ -55,15 +76,26 @@ fn crc32_update(crc: u32, p: const u8[:]) -> u32 {
 fn adler32_update(adler: u32, p: const u8[:]) -> u32 {
     var s1: u64 = adler & 0xffff;
     var s2: u64 = adler >> 16;
-    var i = 0;
+    var i: i64 = 0;
     let n = p.len;
     while i < n {
-        // 5552 bytes is the most that cannot overflow 32 bits before the
-        // reduction (zlib's NMAX); 64-bit sums allow far more, but keep it.
-        var end = i + 5552;
+        var end = i + 65520;
         if end > n { end = n; }
+        while i + 8 <= end {
+            let s = p[i..i + 8];
+            assert(s.len == 8);
+            s1 += s[0] as u64; s2 += s1;
+            s1 += s[1] as u64; s2 += s1;
+            s1 += s[2] as u64; s2 += s1;
+            s1 += s[3] as u64; s2 += s1;
+            s1 += s[4] as u64; s2 += s1;
+            s1 += s[5] as u64; s2 += s1;
+            s1 += s[6] as u64; s2 += s1;
+            s1 += s[7] as u64; s2 += s1;
+            i += 8;
+        }
         while i < end {
-            s1 += p[i];
+            s1 += p[i] as u64;
             s2 += s1;
             i++;
         }
@@ -73,14 +105,27 @@ fn adler32_update(adler: u32, p: const u8[:]) -> u32 {
     return ((s2 << 16) | s1) as! u32;
 }
 
-fn reverse_bits(code: i64, len: i64) -> i64 {
-    var r: i64 = 0;
-    var c = code;
-    for k in len {
-        r = (r << 1) | (c & 1);
-        c >>= 1;
+fn make_rev8() -> u8[256] {
+    var t: u8[256] = [0; 256];
+    for i in 256 {
+        var r: i64 = 0;
+        var c = i;
+        for _ in 8 {
+            r = (r << 1) | (c & 1);
+            c >>= 1;
+        }
+        t[i] = r as! u8;
     }
-    return r;
+    return t;
+}
+
+let REV8: u8[256] = make_rev8();
+let REV5: u8[32] = [0, 16, 8, 24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30,
+                    1, 17, 9, 25, 5, 21, 13, 29, 3, 19, 11, 27, 7, 23, 15, 31];
+
+inline fn reverse_bits(code: i64, len: i64) -> i64 {
+    let rev16 = ((REV8[(code & 0xff) as! u8] as i64) << 8) | (REV8[((code >> 8) & 0xff) as! u8] as i64);
+    return rev16 >> (16 - len);
 }
 
 let LEN_BASE: u16[29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
@@ -90,7 +135,7 @@ let DIST_BASE: u16[30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 
 let DIST_EXTRA: u8[30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 let CODE_ORDER: u8[19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
-fn put_le16(out: u8[>..]&, v: u64) {
+inline fn put_le16(out: u8[>..]&, v: u64) {
     out.push((v & 0xff) as! u8);
     out.push(((v >> 8) & 0xff) as! u8);
 }

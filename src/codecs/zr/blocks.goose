@@ -30,88 +30,128 @@ root struct Reader {
     head: i64 = 0,
     recent: i64[3] = [1,4,8],
     plain: u8[>..] = [],
+    plain_len: i64 = 0,
     lit: u8[>..] = [],
+    lit_len: i64 = 0,
     huff: Huffman = Huffman {},
     ll: Fse = Fse {},
     of: Fse = Fse {},
     ml: Fse = Fse {},
 }
 
-fn read_literals(d: Reader&, data: const u8[:]) -> i64 {
-    if data.len == 0 { return -1; }
-    let first = data[0] as i64;
-    let kind = first&3;
-    let format_code = (first>>2)&3;
-    if kind < 2 {
-        let n = if (format_code&1) == 0 { 1 } else if format_code == 1 { 2 } else { 3 };
-        if n > data.len { return -1; }
-        let size = little(data[..n]) >> (if n == 1 { 3 } else { 4 });
-        if size > d.limit { return -1; }
-        d.lit.clear();
-        if kind == 1 {
-            if n == data.len { return -1; }
-            d.lit.resize(size,data[n]);
-            return n+1;
-        }
-        if n+size > data.len { return -1; }
-        d.lit.append(data[n..n+size]);
-        return n+size;
+inline fn ensure_plain(d: Reader&, need: i64) {
+    if d.plain.len < need {
+        let cap = min(d.limit, max(need, max(32768, d.plain.len * 2)));
+        d.plain.resize(cap, 0);
     }
-    let n = max(3,format_code+2);
-    if n > data.len { return -1; }
-    let width = 4*n-2;
-    let header = little(data[..n])>>4;
-    let size = header&((1<<width)-1);
-    let end = n+(header>>width);
-    if size > d.limit || end > data.len { return -1; }
+}
+
+inline fn ensure_lit(d: Reader&, need: i64) {
+    if d.lit.len < need {
+        let cap = min(d.limit, max(need, max(4096, d.lit.len * 2)));
+        d.lit.resize(cap, 0);
+    }
+}
+
+fn fill_rle(dst: u8[:], b: u8) {
+    let n = dst.len;
+    if n == 0 { return; }
+    let seed = min(n, 16);
+    var k: i64 = 0;
+    while k < seed { dst[k] = b; k += 1; }
+    var have = seed;
+    while have < n {
+        let step = min(have, n - have);
+        dst[have..have + step].move_from(dst[..step]);
+        have += step;
+    }
+}
+
+// Returns (next_offset, raw_lit_offset, lit_size).
+// If raw_lit_offset >= 0, literals live directly in data[raw_lit_offset..raw_lit_offset+lit_size] (zero copy).
+// Otherwise literals live in d.lit[..lit_size].
+fn read_literals(d: Reader&, data: const u8[:]) -> i64, i64, i64 {
+    if data.len == 0 { return -1, -1, 0; }
+    let first = data[0] as i64;
+    let kind = first & 3;
+    let format_code = (first >> 2) & 3;
+    if kind < 2 {
+        let n = if (format_code & 1) == 0 { 1 } else if format_code == 1 { 2 } else { 3 };
+        if n > data.len { return -1, -1, 0; }
+        let size = little(data[..n]) >> (if n == 1 { 3 } else { 4 });
+        if size > d.limit { return -1, -1, 0; }
+        if kind == 1 {
+            if n == data.len { return -1, -1, 0; }
+            ensure_lit(d, size);
+            fill_rle(d.lit[..size], data[n]);
+            d.lit_len = size;
+            return n + 1, -1, size;
+        }
+        if n + size > data.len { return -1, -1, 0; }
+        d.lit_len = size;
+        return n + size, n, size;
+    }
+    let n = max(3, format_code + 2);
+    if n > data.len { return -1, -1, 0; }
+    let width = 4 * n - 2;
+    let header = little(data[..n]) >> 4;
+    let size = header & ((1 << width) - 1);
+    let end = n + (header >> width);
+    if size > d.limit || end > data.len { return -1, -1, 0; }
     var at = n;
     if kind == 2 {
-        let used = read_tree(d.huff,data[at..end]);
-        if used < 0 { return -1; }
+        let used = read_tree(d.huff, data[at..end]);
+        if used < 0 { return -1, -1, 0; }
         at += used;
     }
-    d.lit.resize(size,0);
+    ensure_lit(d, size);
+    d.lit_len = size;
     if format_code == 0 {
-        if !literals(d.huff,data[at..end],d.lit[..]) { return -1; }
+        if !literals(d.huff, data[at..end], d.lit[..size]) { return -1, -1, 0; }
     } else {
-        let step = (size+3)/4;
-        if at+6 > end || step*3 > size { return -1; }
+        let step = (size + 3) / 4;
+        if at + 6 > end || step * 3 > size { return -1, -1, 0; }
         let jump = at;
         at += 6;
         for i in 4 {
-            let stop = if i == 3 { end } else { at+little(data[jump+2*i..jump+2*i+2]) };
-            if stop > end || !literals(d.huff,data[at..stop],d.lit[i*step..min(size,(i+1)*step)]) { return -1; }
+            let stop = if i == 3 { end } else { at + little(data[jump + 2 * i..jump + 2 * i + 2]) };
+            if stop > end || !literals(d.huff, data[at..stop], d.lit[i * step..min(size, (i + 1) * step)]) { return -1, -1, 0; }
             at = stop;
         }
     }
-    return end;
+    return end, -1, size;
 }
 
-fn table(f: Fse&, mode: i64, data: const u8[:], at: i64&, norm: const i64[:],
+inline fn table(f: Fse&, mode: i64, data: const u8[:], at: i64&, pre: const u32[:],
          log: i64, symbols: i64, max_log: i64) -> bool {
-    if mode == 0 { return spread(f,norm,log); }
+    if mode == 0 {
+        let n = 1 << log;
+        f.slots[..n].move_from(pre[..n]);
+        f.log = log;
+        return true;
+    }
     if mode == 3 { return f.log >= 0; }
     if at >= data.len { return false; }
     if mode == 1 {
         let s = data[at] as i64;
         if s >= symbols { return false; }
-        f.slots[0] = Entry { s,0,0 };
+        f.slots[0] = pack_slot(s, 0, 0);
         f.log = 0;
         at += 1;
         return true;
     }
-    let n = read_fse(f,data[at..],symbols,max_log);
+    let n = read_fse(f, data[at..], symbols, max_log);
     if n < 1 { return false; }
     at += n;
     return true;
 }
 
-fn distance(d: Reader&, code: i64, empty: bool) -> i64 {
-    var value = code-3;
+inline fn distance(d: Reader&, code: i64, empty: bool) -> i64 {
+    var value = code - 3;
     if code <= 3 {
-        let which = code+(if empty { 1 } else { 0 });
+        let which = code + (if empty { 1 } else { 0 });
         if which == 1 { return d.recent[0]; }
-        value = if which == 4 { d.recent[0]-1 } else { d.recent[which-1] };
+        value = if which == 4 { d.recent[0] - 1 } else { d.recent[which - 1] };
         if which != 2 { d.recent[2] = d.recent[1]; }
     } else { d.recent[2] = d.recent[1]; }
     d.recent[1] = d.recent[0];
@@ -119,98 +159,159 @@ fn distance(d: Reader&, code: i64, empty: bool) -> i64 {
     return value;
 }
 
-// The caller validates the offset and the complete output span first.
-// Consume a wrapped history prefix, then seed one period in the current
-// block. Double the initialized suffix to expand overlapping matches.
-// Every copy reads only bytes already reconstructed.
-fn match_bytes(d: Reader&, off: i64, len: i64) {
-    let start = d.plain.len;
-    let end = start+len;
-    d.plain.resize(end,0);
+// Writes `len` match bytes at d.plain[start..start+len] (caller ensured capacity).
+fn match_bytes_at(d: Reader&, start: i64, off: i64, len: i64) {
+    let end = start + len;
     var at = start;
     if off > start {
-        let n = min(off-start,len);
-        var pos = d.head+start-off;
+        let n = min(off - start, len);
+        var pos = d.head + start - off;
         if pos < 0 { pos += d.history.len; }
-        let first = min(n,d.history.len-pos);
-        copy_from(d.plain[at..at+first],d.history[pos..pos+first]);
+        let first = min(n, d.history.len - pos);
+        d.plain[at..at + first].move_from(d.history[pos..pos + first]);
         at += first;
         if n > first {
-            copy_from(d.plain[at..at+n-first],d.history[..n-first]);
-            at += n-first;
+            d.plain[at..at + n - first].move_from(d.history[..n - first]);
+            at += n - first;
         }
+        if at == end { return; }
     }
-    if at == end { return; }
-    let src = at-off;
+    if off == 1 {
+        fill_rle(d.plain[at..end], d.plain[at - 1]);
+        return;
+    }
+    let src = at - off;
     while at < end {
-        let n = min(end-at,at-src);
-        copy_from(d.plain[at..at+n],d.plain[src..src+n]);
+        let n = min(end - at, at - src);
+        d.plain[at..at + n].move_from(d.plain[src..src + n]);
         at += n;
     }
 }
 
 fn compressed(d: Reader&, data: const u8[:]) -> bool {
-    var at = read_literals(d,data);
+    var at, raw_lit_off, lit_total = read_literals(d, data);
     if at < 0 || at >= data.len { return false; }
     var count = data[at] as i64;
     at += 1;
     if count == 0 {
         if at != data.len { return false; }
-        d.plain.append(d.lit);
+        ensure_plain(d, lit_total);
+        if lit_total > 0 {
+            if raw_lit_off >= 0 { d.plain[..lit_total].move_from(data[raw_lit_off..raw_lit_off + lit_total]); }
+            else { d.plain[..lit_total].move_from(d.lit[..lit_total]); }
+        }
+        d.plain_len = lit_total;
         return true;
     }
     if count == 255 {
-        if at+2 > data.len { return false; }
-        count = little(data[at..at+2])+32512;
+        if at + 2 > data.len { return false; }
+        count = little(data[at..at + 2]) + 32512;
         at += 2;
     } else if count >= 128 {
         if at == data.len { return false; }
-        count = (count-128)*256+data[at];
+        count = (count - 128) * 256 + (data[at] as i64);
         at += 1;
     }
-    if count < 1 || at >= data.len || count*3+d.lit.len > d.limit { return false; }
+    if count < 1 || at >= data.len || count * 3 + lit_total > d.limit { return false; }
     let flags = data[at] as i64;
     at += 1;
-    if (flags&3) != 0 ||
-       !table(d.ll,flags>>6,data,at,codeczs::LL_NORM,6,36,9) ||
-       !table(d.of,(flags>>4)&3,data,at,codeczs::OF_NORM,5,32,8) ||
-       !table(d.ml,(flags>>2)&3,data,at,codeczs::ML_NORM,6,53,9) { return false; }
-    var b = reverse(data[at..]);
-    var ls = pop(b,d.ll.log);
-    var os = pop(b,d.of.log);
-    var ms = pop(b,d.ml.log);
+    if (flags & 3) != 0 ||
+       !table(d.ll, flags >> 6, data, at, PRE_LL, 6, 36, 9) ||
+       !table(d.of, (flags >> 4) & 3, data, at, PRE_OF, 5, 32, 8) ||
+       !table(d.ml, (flags >> 2) & 3, data, at, PRE_ML, 6, 53, 9) { return false; }
+
+    let seq_data = data[at..];
+    var bp, bb, bc = rev_init(seq_data);
+    if bc < 0 { return false; }
+    rev_refill(seq_data, bp, bb, bc);
+    var ls = rev_take(bb, bc, d.ll.log);
+    var os = rev_take(bb, bc, d.of.log);
+    var ms = rev_take(bb, bc, d.ml.log);
+    if bc < 0 { return false; }
+
     var lit_at: i64 = 0;
-    for i in count {
-        let l = d.ll.slots[ls];
-        let o = d.of.slots[os];
-        let m = d.ml.slots[ms];
-        let code = (1<<o.symbol)+pop(b,o.symbol);
-        let len = codeczs::ML_BASE[m.symbol]+pop(b,codeczs::ML_BITS[m.symbol]);
-        let n = codeczs::LL_BASE[l.symbol]+pop(b,codeczs::LL_BITS[l.symbol]);
-        if i+1 < count {
-            ls = l.base+pop(b,l.width);
-            ms = m.base+pop(b,m.width);
-            os = o.base+pop(b,o.width);
+    var ppos: i64 = 0;
+    let limit = d.limit;
+    let win = d.window;
+    let hlen = d.history.len;
+    let last_idx = count - 1;
+
+    var i: i64 = 0;
+    while i < count {
+        let le = d.ll.slots[ls];
+        let oe = d.of.slots[os];
+        let me = d.ml.slots[ms];
+        let osym = (oe & 255) as i64;
+        let msym = (me & 255) as i64;
+        let lsym = (le & 255) as i64;
+
+        rev_refill(seq_data, bp, bb, bc);
+        let code = (1 << osym) + rev_take(bb, bc, osym);
+        rev_refill(seq_data, bp, bb, bc);
+        let mlen = codeczs::ML_BASE[msym] + rev_take(bb, bc, codeczs::ML_BITS[msym]);
+        let llen = codeczs::LL_BASE[lsym] + rev_take(bb, bc, codeczs::LL_BITS[lsym]);
+
+        if i < last_idx {
+            rev_refill(seq_data, bp, bb, bc);
+            ls = ((le >> 16) as i64) + rev_take(bb, bc, ((le >> 8) & 255) as i64);
+            ms = ((me >> 16) as i64) + rev_take(bb, bc, ((me >> 8) & 255) as i64);
+            os = ((oe >> 16) as i64) + rev_take(bb, bc, ((oe >> 8) & 255) as i64);
         }
-        if b.bad || n+lit_at > d.lit.len || d.plain.len+n+len > d.limit { return false; }
-        d.plain.append(d.lit[lit_at..lit_at+n]);
-        lit_at += n;
-        let off = distance(d,code,n==0);
-        if off < 1 || off > d.window || off > d.history.len+d.plain.len { return false; }
-        match_bytes(d,off,len);
+        if bc < 0 || lit_at + llen > lit_total || ppos + llen + mlen > limit { return false; }
+        ensure_plain(d, ppos + llen + mlen);
+        if llen > 0 {
+            if raw_lit_off >= 0 {
+                d.plain[ppos..ppos + llen].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_at + llen]);
+            } else {
+                d.plain[ppos..ppos + llen].move_from(d.lit[lit_at..lit_at + llen]);
+            }
+            ppos += llen;
+            lit_at += llen;
+        }
+        let off = distance(d, code, llen == 0);
+        if off < 1 || off > win || off > hlen + ppos { return false; }
+        if off <= ppos && off >= mlen {
+            d.plain[ppos..ppos + mlen].move_from(d.plain[ppos - off..ppos - off + mlen]);
+        } else {
+            match_bytes_at(d, ppos, off, mlen);
+        }
+        ppos += mlen;
+        i += 1;
     }
-    if b.pos != 0 || d.plain.len+d.lit.len-lit_at > d.limit { return false; }
-    d.plain.append(d.lit[lit_at..]);
+    let tail = lit_total - lit_at;
+    if bp != 0 || bc != 0 || ppos + tail > limit { return false; }
+    if tail > 0 {
+        ensure_plain(d, ppos + tail);
+        if raw_lit_off >= 0 {
+            d.plain[ppos..ppos + tail].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_total]);
+        } else {
+            d.plain[ppos..ppos + tail].move_from(d.lit[lit_at..lit_total]);
+        }
+        ppos += tail;
+    }
+    d.plain_len = ppos;
     return true;
 }
 
-fn remember(d: Reader&) {
-    let n = min(d.window-d.history.len,d.plain.len);
-    d.history.append(d.plain[..n]);
-    let more = d.plain.len-n;
+fn remember_slice(d: Reader&, src: const u8[:]) {
+    let slen = src.len;
+    if slen == 0 { return; }
+    if slen >= d.window {
+        if d.history.len < d.window { d.history.resize(d.window, 0); }
+        d.history[..d.window].move_from(src[slen - d.window..slen]);
+        d.head = 0;
+        return;
+    }
+    let n = min(d.window - d.history.len, slen);
+    if n > 0 { d.history.append(src[..n]); }
+    let more = slen - n;
     if more == 0 { return; }
-    let first = min(more,d.window-d.head);
-    copy_from(d.history[d.head..d.head+first],d.plain[n..n+first]);
-    if first < more { copy_from(d.history[..more-first],d.plain[n+first..]); }
-    d.head = (d.head+more)%d.window;
+    let first = min(more, d.window - d.head);
+    d.history[d.head..d.head + first].move_from(src[n..n + first]);
+    if first < more { d.history[..more - first].move_from(src[n + first..slen]); }
+    d.head = (d.head + more) % d.window;
+}
+
+fn remember(d: Reader&) {
+    remember_slice(d, d.plain[..d.plain_len]);
 }

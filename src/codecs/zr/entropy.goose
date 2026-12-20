@@ -2,14 +2,14 @@
 namespace zsread;
 import std;
 
-fn little(data: const u8[:]) -> i64 {
+inline fn little(data: const u8[:]) -> i64 {
     var n: i64 = 0;
-    for b,i in data { n |= (b as i64) << (8*i); }
+    for b, i in data { n |= (b as i64) << (8 * i); }
     return n;
 }
 
-// Positions count remaining bits when reading the reverse streams, or
-// consumed bits in the forward normalized-count header.
+// Positions count remaining bits when reading short reverse streams (FSE weights),
+// or consumed bits in the forward normalized-count header.
 struct Bits {
     data: const u8[:],
     pos: i64 = 0,
@@ -18,9 +18,9 @@ struct Bits {
 
 fn reverse(data: const u8[:]) -> Bits {
     var b = Bits { data: data, .. };
-    if data.len == 0 || data[data.len-1] == 0 { b.bad = true; return b; }
-    b.pos = 8*data.len-1;
-    while ((data[data.len-1] as i64) >> (b.pos&7)) == 0 { b.pos -= 1; }
+    if data.len == 0 || data[data.len - 1] == 0 { b.bad = true; return b; }
+    b.pos = 8 * data.len - 1;
+    while ((data[data.len - 1] as i64) >> (b.pos & 7)) == 0 { b.pos -= 1; }
     return b;
 }
 
@@ -29,139 +29,203 @@ inline fn extract(b: const Bits&, start: i64, n: i64) -> i64 {
     let i = start >> 3;
     let off = start & 7;
     var value = b.data[i] as i64;
-    if off+n > 8 { value |= (b.data[i+1] as i64)<<8; }
-    if off+n > 16 { value |= (b.data[i+2] as i64)<<16; }
-    if off+n > 24 { value |= (b.data[i+3] as i64)<<24; }
-    if off+n > 32 { value |= (b.data[i+4] as i64)<<32; }
-    return (value >> off) & ((1<<n)-1);
+    if off + n > 8 { value |= (b.data[i + 1] as i64) << 8; }
+    if off + n > 16 { value |= (b.data[i + 2] as i64) << 16; }
+    if off + n > 24 { value |= (b.data[i + 3] as i64) << 24; }
+    if off + n > 32 { value |= (b.data[i + 4] as i64) << 32; }
+    return (value >> off) & ((1 << n) - 1);
 }
 
 inline fn pop(b: Bits&, n: i64) -> i64 {
     if n > b.pos { b.bad = true; return 0; }
     b.pos -= n;
-    return extract(b,b.pos,n);
+    return extract(b, b.pos, n);
 }
 
-fn forward(b: Bits&, n: i64) -> i64 {
-    if b.pos+n > b.data.len*8 { b.bad = true; return 0; }
+inline fn forward(b: Bits&, n: i64) -> i64 {
+    if b.pos + n > b.data.len * 8 { b.bad = true; return 0; }
     b.pos += n;
-    return extract(b,b.pos-n,n);
+    return extract(b, b.pos - n, n);
 }
 
-struct Entry { symbol: i64 = 0, width: i64 = 0, base: i64 = 0 }
+// Fast 64-bit reverse bitbuffer helpers for Huffman literals and FSE sequences.
+// `bc < 0` is sticky on underflow.
+inline fn rev_init(data: const u8[:]) -> i64, u64, i64 {
+    if data.len == 0 { return 0, 0, -1; }
+    let last = data[data.len - 1] as u64;
+    if last == 0 { return 0, 0, -1; }
+    let top = (63 - clz(last)) as i64;
+    let bb = last & (((1 as u64) << (top as u64)) - 1);
+    return data.len - 1, bb, top;
+}
+
+inline fn rev_refill(data: const u8[:], bp: i64&, bb: u64&, bc: i64&) {
+    if bc >= 0 && bc <= 32 {
+        if bp >= 4 {
+            bp -= 4;
+            let w = (data[bp] as u64)
+                | ((data[bp + 1] as u64) << 8)
+                | ((data[bp + 2] as u64) << 16)
+                | ((data[bp + 3] as u64) << 24);
+            bb = (bb << 32) | w;
+            bc += 32;
+        } else {
+            while bp > 0 && bc <= 56 {
+                bp -= 1;
+                bb = (bb << 8) | (data[bp] as u64);
+                bc += 8;
+            }
+        }
+    }
+}
+
+inline fn rev_take(bb: u64, bc: i64&, n: i64) -> i64 {
+    if n == 0 { return 0; }
+    bc -= n;
+    if bc < 0 { return 0; }
+    return ((bb >> (bc as u64)) & (((1 as u64) << (n as u64)) - 1)) as! i64;
+}
+
+// Compact packed FSE slot: symbol (bits 0..7) | width (bits 8..15) | base (bits 16..31).
+// Shrinks Fse from 12.3 KiB down to 2.0 KiB (6x smaller Reader initialization).
 struct Fse {
     log: i64 = -1,
-    slots: Entry[512] = [Entry {};512],
+    slots: u32[512] = [0; 512],
+}
+
+inline fn pack_slot(sym: i64, width: i64, base: i64) -> u32 {
+    return (sym as! u32) | ((width as! u32) << 8) | ((base as! u32) << 16);
 }
 
 fn spread(t: Fse&, norm: const i64[:], log: i64) -> bool {
-    let size = 1<<log;
-    let stride = (size>>1)+(size>>3)+3;
+    let size = 1 << log;
+    let stride = (size >> 1) + (size >> 3) + 3;
     var tail = size;
-    var next: i64[256] = [0;256];
+    var next: i64[256] = [0; 256];
+    var syms: u8[512] = [0; 512];
     var sum: i64 = 0;
-    for p,s in norm {
+    for p, s in norm {
         sum += abs(p);
         if sum > size { return false; }
         next[s] = abs(p);
-        if p == -1 { tail -= 1; t.slots[tail].symbol = s; }
+        if p == -1 { tail -= 1; syms[tail] = s as! u8; }
     }
     if sum != size { return false; }
     var pos: i64 = 0;
-    for p,s in norm {
+    for p, s in norm {
         if p <= 0 { continue; }
-        for i in p {
-            t.slots[pos].symbol = s;
+        for _ in p {
+            syms[pos] = s as! u8;
             loop {
-                pos = (pos+stride)&(size-1);
+                pos = (pos + stride) & (size - 1);
                 if pos < tail { break; }
             }
         }
     }
     for i in size {
-        let s = t.slots[i].symbol;
+        let s = syms[i] as i64;
         var value = next[s];
         if value == 0 { return false; }
         next[s] += 1;
         var width: i64 = 0;
         while value < size { value <<= 1; width += 1; }
-        t.slots[i] = Entry { s,width,value-size };
+        t.slots[i] = pack_slot(s, width, value - size);
     }
     t.log = log;
     return true;
 }
 
+fn build_predef(norm: const i64[:], log: i64) -> u32[64] {
+    var f = Fse {};
+    assert(spread(f, norm, log));
+    var out: u32[64] = [0; 64];
+    let n = 1 << log;
+    for i in n { out[i] = f.slots[i]; }
+    return out;
+}
+
+// Precomputed RFC 8878 §3.1.1.3.2.2 predefined FSE decode tables (64 / 32 / 64 slots).
+let PRE_LL_NORM = [4,3,2,2,2,2,2,2,2,2,2,2,2,1,1,1,2,2,2,2,2,2,2,2,2,3,2,1,1,1,1,1,-1,-1,-1,-1];
+let PRE_OF_NORM = [1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1];
+let PRE_ML_NORM = [1,4,3,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1,-1,-1];
+let PRE_LL: u32[64] = build_predef(PRE_LL_NORM, 6);
+let PRE_OF: u32[64] = build_predef(PRE_OF_NORM, 5);
+let PRE_ML: u32[64] = build_predef(PRE_ML_NORM, 6);
+
 // Return the byte offset of the first byte following the FSE description.
 fn read_fse(t: Fse&, data: const u8[:], symbols: i64, max_log: i64) -> i64 {
     var b = Bits { data: data, .. };
-    let log = forward(b,4)+5;
+    let log = forward(b, 4) + 5;
     if log > max_log { return -1; }
-    var norm: i64[256] = [0;256];
-    var left = 1<<log;
+    var norm: i64[256] = [0; 256];
+    var left = 1 << log;
     var width = log;
     var i: i64 = 0;
     while left > 0 {
         if i >= symbols || b.bad { return -1; }
-        while (1<<width) > left+1 { width -= 1; }
-        let split = (2<<width)-2-left;
-        var val = forward(b,width);
-        if val >= split && forward(b,1) != 0 { val += (1<<width)-split; }
-        norm[i] = val-1;
+        while (1 << width) > left + 1 { width -= 1; }
+        let split = (2 << width) - 2 - left;
+        var val = forward(b, width);
+        if val >= split && forward(b, 1) != 0 { val += (1 << width) - split; }
+        norm[i] = val - 1;
         left -= abs(norm[i]);
         i += 1;
         if val == 1 {
             loop {
-                let run = forward(b,2);
+                let run = forward(b, 2);
                 i += run;
                 if run < 3 { break; }
             }
         }
     }
-    if b.bad || left != 0 || !spread(t,norm[..i],log) { return -1; }
-    return (b.pos+7)>>3;
+    if b.bad || left != 0 || !spread(t, norm[..i], log) { return -1; }
+    return (b.pos + 7) >> 3;
 }
 
+// Packed 1-lookup Huffman table: low byte = symbol, high byte = bit width.
 struct Huffman {
     log: i64 = 0,
-    symbol: u8[2048] = [0;2048],
-    width: u8[2048] = [0;2048],
+    table: u16[2048] = [0; 2048],
 }
 
 fn weight_stream(data: const u8[:], weights: u8[:]) -> i64 {
     var f = Fse {};
-    let n = read_fse(f,data,12,6);
+    let n = read_fse(f, data, 12, 6);
     if n <= 0 || n >= data.len { return -1; }
     var b = reverse(data[n..]);
-    var first = pop(b,f.log);
-    var second = pop(b,f.log);
+    var first = pop(b, f.log);
+    var second = pop(b, f.log);
     var count: i64 = 0;
     while count < 254 && !b.bad {
-        let entry = f.slots[first];
-        weights[count] = entry.symbol as! u8;
+        let e = f.slots[first];
+        let sym = (e & 255) as! u8;
+        let w = ((e >> 8) & 255) as i64;
+        let base = (e >> 16) as i64;
+        weights[count] = sym;
         count += 1;
-        if entry.width > b.pos {
-            weights[count] = f.slots[second].symbol as! u8;
-            return count+1;
+        if w > b.pos {
+            weights[count] = (f.slots[second] & 255) as! u8;
+            return count + 1;
         }
         first = second;
-        second = entry.base + pop(b,entry.width);
+        second = base + pop(b, w);
     }
     return -1;
 }
 
 fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
     if data.len < 2 { return -1; }
-    var weights: u8[256] = [0;256];
+    var weights: u8[256] = [0; 256];
     let hdr = data[0] as i64;
     var n: i64 = 0;
     var used: i64 = 1;
     if hdr >= 128 {
-        n = hdr-127;
-        used += (n+1)/2;
+        n = hdr - 127;
+        used += (n + 1) / 2;
         if used > data.len { return -1; }
         for i in n {
-            let v = data[1+i/2];
-            weights[i] = if (i&1) == 0 { v>>4 } else { v&15 };
+            let v = data[1 + i / 2];
+            weights[i] = if (i & 1) == 0 { v >> 4 } else { v & 15 };
         }
     } else {
         used += hdr;
@@ -170,35 +234,38 @@ fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
         if n < 1 { return -1; }
     }
     var total: i64 = 0;
-    var counts: i64[12] = [0;12];
+    var counts: i64[12] = [0; 12];
     for w in weights[..n] {
         if w > 11 { return -1; }
-        if w > 0 { total += 1<<((w as i64)-1); counts[w as i64] += 1; }
+        if w > 0 { total += 1 << ((w as i64) - 1); counts[w as i64] += 1; }
     }
     if total == 0 || total >= 2048 { return -1; }
     var log: i64 = 1;
-    while (1<<log) <= total { log += 1; }
-    let rest = (1<<log)-total;
-    if (rest&(rest-1)) != 0 { return -1; }
+    while (1 << log) <= total { log += 1; }
+    let rest = (1 << log) - total;
+    if (rest & (rest - 1)) != 0 { return -1; }
     var last: i64 = 1;
-    while (1<<(last-1)) < rest { last += 1; }
+    while (1 << (last - 1)) < rest { last += 1; }
     weights[n] = last as! u8;
     counts[last] += 1;
-    if counts[1] < 2 || (counts[1]&1) != 0 { return -1; }
+    if counts[1] < 2 || (counts[1] & 1) != 0 { return -1; }
     var base: i64 = 0;
     for w in 1..12 {
         let start = base;
-        base += counts[w]<<(w-1);
+        base += counts[w] << (w - 1);
         counts[w] = start;
     }
-    for weight,s in weights[..n+1] {
+    for weight, s in weights[..n + 1] {
         let w = weight as i64;
         if w == 0 { continue; }
         let start = counts[w];
-        counts[w] += 1<<(w-1);
-        for k in start..counts[w] {
-            h.width[k] = (log+1-w) as! u8;
-            h.symbol[k] = s as! u8;
+        let stop = start + (1 << (w - 1));
+        counts[w] = stop;
+        let entry = ((s as! u16) | (((log + 1 - w) as! u16) << 8));
+        var k = start;
+        while k < stop {
+            h.table[k] = entry;
+            k += 1;
         }
     }
     h.log = log;
@@ -206,14 +273,59 @@ fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
 }
 
 fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
-    var b = reverse(data);
-    if b.bad || h.log == 0 { return false; }
-    for i in out.len {
-        let n = min(b.pos,h.log);
-        let k = extract(b,b.pos-n,n)<<(h.log-n);
-        b.pos -= h.width[k] as i64;
-        if b.pos < 0 { return false; }
-        out[i] = h.symbol[k];
+    let log = h.log;
+    if log == 0 { return false; }
+    var bp, bb, bc = rev_init(data);
+    if bc < 0 { return false; }
+    let mask = ((1 as u64) << (log as u64)) - 1;
+    let olen = out.len;
+    var i: i64 = 0;
+    // Fast 2x-unrolled loop while >= 4 bytes remain for 32-bit refill (max 2*11 = 22 bits).
+    while i + 2 <= olen {
+        if bc < 24 {
+            if bp >= 4 {
+                bp -= 4;
+                let w = (data[bp] as u64)
+                    | ((data[bp + 1] as u64) << 8)
+                    | ((data[bp + 2] as u64) << 16)
+                    | ((data[bp + 3] as u64) << 24);
+                bb = (bb << 32) | w;
+                bc += 32;
+            } else {
+                while bp > 0 && bc <= 56 {
+                    bp -= 1;
+                    bb = (bb << 8) | (data[bp] as u64);
+                    bc += 8;
+                }
+                if bc < 24 { break; }
+            }
+        }
+        let e0 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        bc -= (e0 >> 8) as i64;
+        out[i] = (e0 & 255) as! u8;
+        let e1 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        bc -= (e1 >> 8) as i64;
+        out[i + 1] = (e1 & 255) as! u8;
+        i += 2;
     }
-    return b.pos == 0;
+    while i < olen {
+        while bp > 0 && bc <= 56 {
+            bp -= 1;
+            bb = (bb << 8) | (data[bp] as u64);
+            bc += 8;
+        }
+        var k: i64 = 0;
+        if bc >= log {
+            k = ((bb >> ((bc - log) as u64)) & mask) as i64;
+        } else {
+            let lmask = ((1 as u64) << (bc as u64)) - 1;
+            k = ((bb & lmask) << ((log - bc) as u64)) as i64;
+        }
+        let e = h.table[k];
+        bc -= (e >> 8) as i64;
+        if bc < 0 { return false; }
+        out[i] = (e & 255) as! u8;
+        i += 1;
+    }
+    return bp == 0 && bc == 0;
 }

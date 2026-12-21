@@ -813,29 +813,6 @@ fn df_stored(w: Deflate&, out: u8[>..]&, from: i64, n: i64, last: bool) {
 // Writes the gathered tokens as one block (or several stored ones),
 // whichever way is smallest.
 fn df_block(w: Deflate&, out: u8[>..]&, last: bool) {
-    // Fast incompressible-stored bypass for large all-literal uniform blocks:
-    // L1 deviation < N/4 and max_freq < 2*avg proves entropy > 7.93 bits/byte,
-    // so dynamic Huffman + tree header cannot beat a stored block.
-    if w.block_start >= 0 && w.ntok == w.block_bytes && w.block_bytes >= 4096 {
-        let avg = w.block_bytes >> 8;
-        var dev: i64 = 0;
-        var mx: i64 = 0;
-        for c in 256 {
-            let f = w.lit_freq[c];
-            if f > mx { mx = f; }
-            let d = f - avg;
-            dev += if d >= 0 { d } else { -d };
-        }
-        if mx < avg * 2 && dev * 4 < w.block_bytes {
-            df_stored(w, out, w.block_start, w.block_bytes, last);
-            w.block_start += w.block_bytes;
-            w.block_bytes = 0;
-            w.ntok = 0;
-            for k in 286 { w.lit_freq[k] = 0; }
-            for k in 30 { w.dist_freq[k] = 0; }
-            return;
-        }
-    }
     w.lit_freq[256] = 1;
     var ll: u8[286] = [0; 286];
     var dl: u8[30] = [0; 30];

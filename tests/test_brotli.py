@@ -163,16 +163,117 @@ fn main() {
             src.write_text(driver)
             subprocess.run(["./build.sh", str(src)], cwd=ROOT, check=True, timeout=180)
             exe = ROOT / "build/br_tail_sentinel_check.elf"
-            base = bytes(range(65, 97))
-            for length in (3, 4, 5, 6, 7, 8, 9, 11, 13, 15):
+            # Hand-encode deterministic RFC 7932 Brotli streams:
+            # - Meta-block 1 (ISLAST=0): exact 1-symbol IAC tree emitting
+            #   `dist` literals + 1 exact backward copy(length, dist) via a
+            #   1-symbol direct distance tree (NPOSTFIX=1, NDIRECT=15 -> 30
+            #   direct distances).
+            # - Meta-block 2 (ISLAST=0, MNIBBLES=11 METADATA): 24 raw zero
+            #   metadata bytes (+26 wire bytes, 0 plaintext) guaranteeing
+            #   `bp + 16 <= ilen` at br/reader.goose's fast DISTANCE path.
+            # - Meta-block 3: ISLAST=1, ISLASTEMPTY=1.
+            def put_bits(buf, state, val, nbits):
+                bb, bc = state
+                bb |= (val & ((1 << nbits) - 1)) << bc
+                bc += nbits
+                while bc >= 8:
+                    buf.append(bb & 0xff)
+                    bb >>= 8
+                    bc -= 8
+                return bb, bc
+
+            ins_base = [0,1,2,3,4,5,6,8,10,14,18,26,34,50,66,98,130,194,322,578,1090,2114,6210,22594]
+            ins_bits = [0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,12,14,24]
+            copy_base = [2,3,4,5,6,7,8,9,10,12,14,18,22,30,38,54,70,102,134,198,326,582,1094,2118]
+            copy_bits = [0,0,0,0,0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,7,8,9,10,24]
+            cells = [0,1,0,1,8,9,2,16,10,17,18]
+
+            def encode_iac(insert_len, copy_len):
+                ii = max(i for i, b in enumerate(ins_base) if b <= insert_len)
+                ci = max(i for i, b in enumerate(copy_base) if b <= copy_len)
+                want_cell = (ii & 24) | (ci >> 3)
+                # Explicit distance requires code >= 128 (hi >= 2).
+                hi = next(h for h in range(2, len(cells)) if cells[h] == want_cell)
+                code = (hi << 6) | ((ii & 7) << 3) | (ci & 7)
+                return code, insert_len - ins_base[ii], ins_bits[ii], copy_len - copy_base[ci], copy_bits[ci]
+
+            def build_deterministic_brotli(prefix, length, dist):
+                # Alphabet of 4 distinct literal symbols {65, 66, 67, 68}
+                # encoded with a 4-symbol uniform 2-bit simple prefix code.
+                syms = (65, 66, 67, 68)
+                sym_to_code = {s: idx for idx, s in enumerate(syms)}
+                iac_code, i_ext, i_nb, c_ext, c_nb = encode_iac(len(prefix), length)
+                out = bytearray()
+                st = (0, 0)
+                st = put_bits(out, st, 0, 1)  # WBITS = 16
+                # Meta-block 1: compressed, non-last
+                st = put_bits(out, st, 0, 1)  # ISLAST = 0
+                st = put_bits(out, st, 0, 2)  # MNIBBLES = 4
+                st = put_bits(out, st, len(prefix) + length - 1, 16)  # MLEN - 1
+                st = put_bits(out, st, 0, 1)  # ISUNCOMPRESSED = 0
+                st = put_bits(out, st, 0, 1)  # NBLTYPESL = 1
+                st = put_bits(out, st, 0, 1)  # NBLTYPESI = 1
+                st = put_bits(out, st, 0, 1)  # NBLTYPESD = 1
+                st = put_bits(out, st, 1, 2)  # NPOSTFIX = 1
+                st = put_bits(out, st, 15, 4)  # NDIRECT = 15 -> direct = 30
+                st = put_bits(out, st, 0, 2)  # CMODE[0] = LSB6
+                st = put_bits(out, st, 0, 1)  # NTREESL = 1
+                st = put_bits(out, st, 0, 1)  # NTREESD = 1
+                # Literal tree: 4-symbol uniform simple prefix code (width=8)
+                st = put_bits(out, st, 1, 2)  # HSKIP = 1 (simple)
+                st = put_bits(out, st, 3, 2)  # NSYM - 1 = 3 (4 symbols)
+                for s in syms:
+                    st = put_bits(out, st, s, 8)
+                st = put_bits(out, st, 0, 1)  # tree_select = 0 (all 2-bit)
+                # IAC tree: 1-symbol simple prefix code (alphabet=704, width=10)
+                st = put_bits(out, st, 1, 2)
+                st = put_bits(out, st, 0, 2)
+                st = put_bits(out, st, iac_code, 10)
+                # Distance tree: 1-symbol simple prefix code (alphabet=142, width=8)
+                # Direct distance `dist` in 1..30 is symbol `15 + dist`.
+                st = put_bits(out, st, 1, 2)
+                st = put_bits(out, st, 0, 2)
+                st = put_bits(out, st, 15 + dist, 8)
+                # Single command payload: 0-bit IAC sym, extra bits, literals, 0-bit dist sym
+                if i_nb:
+                    st = put_bits(out, st, i_ext, i_nb)
+                if c_nb:
+                    st = put_bits(out, st, c_ext, c_nb)
+                for b in prefix:
+                    code2 = sym_to_code[b]
+                    # Canonical 2-bit codes 00,01,10,11 reversed LSB-first: 00,10,01,11
+                    rev2 = ((code2 & 1) << 1) | ((code2 >> 1) & 1)
+                    st = put_bits(out, st, rev2, 2)
+                # Meta-block 2: METADATA block with 24 raw bytes (+26 wire bytes, 0 plaintext)
+                st = put_bits(out, st, 0, 1)  # ISLAST = 0
+                st = put_bits(out, st, 3, 2)  # MNIBBLES = 3 (metadata)
+                st = put_bits(out, st, 0, 1)  # reserved = 0
+                st = put_bits(out, st, 1, 2)  # MSKIPBYTES = 1
+                st = put_bits(out, st, 23, 8)  # MSKIPLEN - 1 = 23 (24 bytes)
+                if st[1] > 0:
+                    out.append(st[0] & 0xff)
+                    st = (0, 0)
+                out.extend(b"\x00" * 24)
+                # Meta-block 3: ISLAST = 1, ISLASTEMPTY = 1
+                st = put_bits(out, st, 1, 1)
+                st = put_bits(out, st, 1, 1)
+                if st[1] > 0:
+                    out.append(st[0] & 0xff)
+                return bytes(out)
+
+            # Non-repeating 24-byte pattern over {A,B,C,D}
+            pattern = bytes(65 + ((i * 7 + (i >> 2) * 3 + (i ^ 1)) & 3) for i in range(32))
+            for length in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
                 for dist in (8, 12, 16, 24):
                     if dist < length:
                         continue
-                    plain = base[:dist] + base[:length]
-                    for quality in (1, 4, 11):
-                        wire = brotli.compress(plain, quality=quality)
+                    prefix = pattern[:dist]
+                    plain = prefix + prefix[:length]
+                    det_wire = build_deterministic_brotli(prefix, length, dist)
+                    self.assertEqual(brotli.decompress(det_wire), plain)
+                    for wire in (det_wire, brotli.compress(plain, quality=4)):
                         for chunk, room in ((len(wire), 64), (len(wire), 4096), (5, 48)):
-                            with self.subTest(length=length, dist=dist, quality=quality, chunk=chunk, room=room):
+                            with self.subTest(length=length, dist=dist, wire=len(wire), chunk=chunk, room=room):
                                 got = subprocess.check_output(
                                     [exe, str(chunk), str(room)],
                                     input=wire, timeout=10,

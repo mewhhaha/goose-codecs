@@ -254,20 +254,87 @@ fn main() {
             src.write_text(driver)
             subprocess.run(["./build.sh", str(src)], cwd=ROOT, check=True, timeout=180)
             exe = ROOT / "build/tail_sentinel_check.elf"
-            # Construct payloads ending right after short matches of lengths 3..15 at dist 8..32.
+            # Hand-encode deterministic RFC 1951 fixed-Huffman blocks: dist
+            # literals followed by an exact match(length, dist) + EOB, padded
+            # with five explicit empty stored blocks (+25 wire bytes, 0 plain
+            # bytes) so inflate_fast_out (in_limit = n_in - 16) is guaranteed
+            # to decode the short match and exit right after it with >=16 spare
+            # output bytes in buf.
+            def put_bits(buf, state, val, nbits):
+                bb, bc = state
+                bb |= (val & ((1 << nbits) - 1)) << bc
+                bc += nbits
+                while bc >= 8:
+                    buf.append(bb & 0xff)
+                    bb >>= 8
+                    bc -= 8
+                return bb, bc
+
+            def put_fixed_lit(buf, state, sym):
+                if sym <= 143:
+                    code, nbits = 0x30 + sym, 8
+                elif sym <= 255:
+                    code, nbits = 0x190 + (sym - 144), 9
+                elif sym <= 279:
+                    code, nbits = sym - 256, 7
+                else:
+                    code, nbits = 0xc0 + (sym - 280), 8
+                rev = int(f"{code:0{nbits}b}"[::-1], 2)
+                return put_bits(buf, state, rev, nbits)
+
+            def put_fixed_match(buf, state, length, dist):
+                len_bases = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258]
+                len_extra = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0]
+                li = max(i for i, b in enumerate(len_bases) if b <= length)
+                state = put_fixed_lit(buf, state, 257 + li)
+                if len_extra[li]:
+                    state = put_bits(buf, state, length - len_bases[li], len_extra[li])
+                dist_bases = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
+                              1025,1537,2049,3073,4097,6145,8193,12289,16385,24577]
+                dist_extra = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13]
+                di = max(i for i, b in enumerate(dist_bases) if b <= dist)
+                drev = int(f"{di:05b}"[::-1], 2)
+                state = put_bits(buf, state, drev, 5)
+                if dist_extra[di]:
+                    state = put_bits(buf, state, dist - dist_bases[di], dist_extra[di])
+                return state
+
+            def build_deterministic_deflate(prefix, length, dist):
+                raw = bytearray()
+                st = (0, 0)
+                st = put_bits(raw, st, 0, 1)  # BFINAL=0
+                st = put_bits(raw, st, 1, 2)  # BTYPE=01 (fixed Huffman)
+                for b in prefix:
+                    st = put_fixed_lit(raw, st, b)
+                st = put_fixed_match(raw, st, length, dist)
+                st = put_fixed_lit(raw, st, 256)  # EOB
+                # Follow immediately with 5 empty stored blocks (first aligns
+                # to byte boundary, remaining 4 add 5 bytes each -> >=24 bytes
+                # of lookahead after the match with 0 extra plaintext bytes).
+                for idx in range(5):
+                    st = put_bits(raw, st, 1 if idx == 4 else 0, 1)  # BFINAL
+                    st = put_bits(raw, st, 0, 2)  # BTYPE=00 (stored)
+                    if st[1] > 0:
+                        raw.append(st[0] & 0xff)
+                        st = (0, 0)
+                    raw.extend(b"\x00\x00\xff\xff")
+                return bytes(raw)
+
             base = bytes(range(65, 97))
-            for length in (3, 4, 5, 6, 7, 8, 9, 11, 13, 15):
+            for length in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
                 for dist in (8, 12, 16, 24):
                     if dist < length:
                         continue
-                    plain = base[:dist] + base[:length]
-                    for mode in ("raw", "gzip"):
-                        c = zlib.compressobj(6, zlib.DEFLATED, FORMATS[mode])
-                        # Append 5 empty sync blocks (+20 wire bytes, 0 plaintext) so
-                        # inflate_fast_out (in_limit = n_in - 16) runs on the short match
-                        # and stops right at EOB with >= 16 spare output bytes in buf.
-                        padded_wire = c.compress(plain) + b"".join(c.flush(zlib.Z_SYNC_FLUSH) for _ in range(5)) + c.flush()
-                        for wire in (stock(mode, plain, level=6), padded_wire):
+                    prefix = base[:dist]
+                    plain = prefix + prefix[:length]
+                    det_raw = build_deterministic_deflate(prefix, length, dist)
+                    self.assertEqual(zlib.decompress(det_raw, -15), plain)
+                    det_gz = (b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" + det_raw
+                              + struct.pack("<II", zlib.crc32(plain) & 0xffffffff, len(plain) & 0xffffffff))
+                    self.assertEqual(gzip.decompress(det_gz), plain)
+                    for mode, wires in (("raw", (det_raw, stock("raw", plain, level=6))),
+                                        ("gzip", (det_gz, stock("gzip", plain, level=6)))):
+                        for wire in wires:
                             for chunk, room in ((len(wire), 64), (len(wire), 4096), (7, 48)):
                                 with self.subTest(mode=mode, length=length, dist=dist, wire=len(wire), chunk=chunk, room=room):
                                     got = subprocess.check_output(

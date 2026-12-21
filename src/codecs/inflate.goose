@@ -373,17 +373,14 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
         if dist > avail { ok = false; break; }
         if wpos >= dist {
             if dist >= length {
-                if length <= 16 && dist >= 8 {
-                    d.window[wpos..wpos + 8].move_from(d.window[wpos - dist..wpos - dist + 8]);
-                    if length > 8 {
-                        d.window[wpos + 8..wpos + 16].move_from(d.window[wpos - dist + 8..wpos - dist + 16]);
-                    }
-                } else if length <= 8 {
+                let src = wpos - dist;
+                if length == 8 {
+                    d.window[wpos..wpos + 8].move_from(d.window[src..src + 8]);
+                } else if length < 8 {
                     var k: i64 = 0;
-                    let src = wpos - dist;
                     while k < length { d.window[wpos + k] = d.window[src + k]; k += 1; }
                 } else {
-                    d.window[wpos..wpos + length].move_from(d.window[wpos - dist..wpos - dist + length]);
+                    d.window[wpos..wpos + length].move_from(d.window[src..src + length]);
                 }
             } else if dist == 1 {
                 let b = d.window[wpos - 1];

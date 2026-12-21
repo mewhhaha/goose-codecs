@@ -103,6 +103,84 @@ class Decode(unittest.TestCase):
         decode("gzip", corrupt, 7, 1)
         decode("gzip", original[:3]+b"\x20"+original[4:], 7, 1)
 
+    def test_full_window_short_matches(self):
+        # Regression for circular 32 KiB ring history: once the window is full
+        # and wpos wraps to 8, short matches (lengths 3..7 and 9..15 at dist>=8)
+        # must not overwrite live history bytes at wpos+length..wpos+16 that a
+        # subsequent max-distance (dist=32768) match reads.
+        def put_bits(buf, state, val, nbits):
+            bb, bc = state
+            bb |= (val & ((1 << nbits) - 1)) << bc
+            bc += nbits
+            while bc >= 8:
+                buf.append(bb & 0xff)
+                bb >>= 8
+                bc -= 8
+            return bb, bc
+
+        def put_fixed_lit(buf, state, sym):
+            if sym <= 143:
+                code, nbits = 0x30 + sym, 8
+            elif sym <= 255:
+                code, nbits = 0x190 + (sym - 144), 9
+            elif sym <= 279:
+                code, nbits = sym - 256, 7
+            else:
+                code, nbits = 0xc0 + (sym - 280), 8
+            rev = int(f"{code:0{nbits}b}"[::-1], 2)
+            return put_bits(buf, state, rev, nbits)
+
+        def put_fixed_match(buf, state, length, dist):
+            len_bases = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258]
+            len_extra = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0]
+            li = max(i for i, b in enumerate(len_bases) if b <= length)
+            state = put_fixed_lit(buf, state, 257 + li)
+            if len_extra[li]:
+                state = put_bits(buf, state, length - len_bases[li], len_extra[li])
+            dist_bases = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
+                          1025,1537,2049,3073,4097,6145,8193,12289,16385,24577]
+            dist_extra = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13]
+            di = max(i for i, b in enumerate(dist_bases) if b <= dist)
+            drev = int(f"{di:05b}"[::-1], 2)
+            state = put_bits(buf, state, drev, 5)
+            if dist_extra[di]:
+                state = put_bits(buf, state, dist - dist_bases[di], dist_extra[di])
+            return state
+
+        rng = random.Random(20261221)
+        # Stored 32 KiB block fills the entire ring so wpos wraps cleanly to 0 with full=true.
+        seed = rng.randbytes(32768)
+        for length in (3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15):
+            for dist in (8, 16):
+                if dist < length:
+                    continue
+                prefix = rng.randbytes(dist)
+                # Build raw DEFLATE: non-final stored block (32768B) + final fixed-Huffman block
+                # containing `prefix` literals (so wpos=dist), match(length, dist), then
+                # match(16, 32768) reading the original bytes immediately after wpos+length!
+                raw = bytearray([0x00, 0x00, 0x80, 0xff, 0x7f])
+                raw.extend(seed)
+                st = (0, 0)
+                st = put_bits(raw, st, 1, 1)  # BFINAL=1
+                st = put_bits(raw, st, 1, 2)  # BTYPE=01 (fixed Huffman)
+                for b in prefix:
+                    st = put_fixed_lit(raw, st, b)
+                st = put_fixed_match(raw, st, length, dist)
+                st = put_fixed_match(raw, st, 16, 32768)
+                # Pad with 24 extra literals so inflate_fast runs while ip+16 <= n_in
+                for b in b"0123456789abcdefghijklmn":
+                    st = put_fixed_lit(raw, st, b)
+                st = put_fixed_lit(raw, st, 256)
+                if st[1] > 0:
+                    raw.append(st[0] & 0xff)
+                wire = bytes(raw)
+                expected = zlib.decompress(wire, -15)
+                with self.subTest(length=length, dist=dist):
+                    self.assertEqual(decode("raw", wire, len(expected)), expected)
+                    gz = (b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" + wire
+                          + struct.pack("<II", zlib.crc32(expected) & 0xffffffff, len(expected) & 0xffffffff))
+                    self.assertEqual(decode("gzip", gz, len(expected)), expected)
+
     def test_invalid(self):
         for wire in (b"\x07", b"\x01\x01\x00\xff\xffX", b"\x03\x02\x00"):
             decode("raw", wire, 10, 2)

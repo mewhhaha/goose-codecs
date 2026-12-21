@@ -52,26 +52,14 @@ fn crc32_update(crc: u32, p: const u8[:]) -> u32 {
     var i: i64 = 0;
     let n = p.len;
     while i + 16 <= n {
-        let w0 = binary::u32le(p, i) ^ c;
-        let w1 = binary::u32le(p, i + 4);
-        let w2 = binary::u32le(p, i + 8);
-        let w3 = binary::u32le(p, i + 12);
-        let a = CRC15[w0 as! u8]
-              ^ CRC14[(w0 >> 8) as! u8]
-              ^ CRC13[(w0 >> 16) as! u8]
-              ^ CRC12[(w0 >> 24) as! u8]
-              ^ CRC11[w1 as! u8]
-              ^ CRC10[(w1 >> 8) as! u8]
-              ^ CRC9[(w1 >> 16) as! u8]
-              ^ CRC8[(w1 >> 24) as! u8];
-        c = a ^ CRC7[w2 as! u8]
-              ^ CRC6[(w2 >> 8) as! u8]
-              ^ CRC5[(w2 >> 16) as! u8]
-              ^ CRC4[(w2 >> 24) as! u8]
-              ^ CRC3[w3 as! u8]
-              ^ CRC2[(w3 >> 8) as! u8]
-              ^ CRC1[(w3 >> 16) as! u8]
-              ^ CRC0[(w3 >> 24) as! u8];
+        let s = p[i..i + 16];
+        assert(s.len == 16);
+        let t1 = (CRC11[s[4]] ^ CRC10[s[5]]) ^ (CRC9[s[6]] ^ CRC8[s[7]]);
+        let t2 = (CRC7[s[8]] ^ CRC6[s[9]]) ^ (CRC5[s[10]] ^ CRC4[s[11]]);
+        let t3 = (CRC3[s[12]] ^ CRC2[s[13]]) ^ (CRC1[s[14]] ^ CRC0[s[15]]);
+        let lo = (CRC15[(c as! u8) ^ s[0]] ^ CRC14[((c >> 8) as! u8) ^ s[1]])
+               ^ (CRC13[((c >> 16) as! u8) ^ s[2]] ^ CRC12[((c >> 24) as! u8) ^ s[3]]);
+        c = (t1 ^ (t2 ^ t3)) ^ lo;
         i += 16;
     }
     while i < n {

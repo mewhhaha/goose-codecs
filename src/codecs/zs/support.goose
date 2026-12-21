@@ -131,10 +131,10 @@ fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
                  ((s[20] as u64) << 32) | ((s[21] as u64) << 40) | ((s[22] as u64) << 48) | ((s[23] as u64) << 56);
         let w4 = (s[24] as u64) | ((s[25] as u64) << 8) | ((s[26] as u64) << 16) | ((s[27] as u64) << 24) |
                  ((s[28] as u64) << 32) | ((s[29] as u64) << 40) | ((s[30] as u64) << 48) | ((s[31] as u64) << 56);
-        v1 = xxh64_round(v1, w1);
-        v2 = xxh64_round(v2, w2);
-        v3 = xxh64_round(v3, w3);
-        v4 = xxh64_round(v4, w4);
+        let t1 = v1 + w1 * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
+        let t2 = v2 + w2 * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
+        let t3 = v3 + w3 * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
+        let t4 = v4 + w4 * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
         i += 32;
     }
     x.v1 = v1;

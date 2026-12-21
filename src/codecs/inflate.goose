@@ -71,15 +71,18 @@ struct Inflate {
     total_out: i64,              // bytes handed out
 }
 
+let ZERO_INFLATE: Inflate = Inflate {
+    max_distance: 32768, state: IS_BLOCK, last: false, bitbuf: 0, bitcnt: 0, stored_left: 0,
+    nlen: 0, ndist: 0, ncode: 0, have: 0, rep_sym: 0, lengths: [0; 320],
+    lencode: HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 1024], sub: [0; 592], min: 0 },
+    distcode: HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 1024], sub: [0; 592], min: 0 },
+    fixed_dist: false, length: 0, extra: 0, dist: 0,
+    wpos: 0, rpos: 0, full: false, window: [0; 32768],
+    err: 0, total_in: 0, total_out: 0,
+};
+
 inline fn inflate_reader() -> Inflate {
-    Inflate {
-        max_distance: 32768, state: IS_BLOCK, last: false, bitbuf: 0, bitcnt: 0, stored_left: 0,
-        nlen: 0, ndist: 0, ncode: 0, have: 0, rep_sym: 0, lengths: [0; 320],
-        lencode: huff_code(), distcode: huff_code(), fixed_dist: false,
-        length: 0, extra: 0, dist: 0,
-        wpos: 0, rpos: 0, full: false, window: [0; 32768],
-        err: 0, total_in: 0, total_out: 0,
-    }
+    return ZERO_INFLATE;
 }
 
 // Builds a canonical Huffman code with a 10-bit primary table and variable-width
@@ -331,7 +334,13 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
         if dist > avail { ok = false; break; }
         if wpos >= dist {
             if dist >= length {
-                d.window[wpos..wpos + length].move_from(d.window[wpos - dist..wpos - dist + length]);
+                if length <= 16 {
+                    var k: i64 = 0;
+                    let src = wpos - dist;
+                    while k < length { d.window[wpos + k] = d.window[src + k]; k += 1; }
+                } else {
+                    d.window[wpos..wpos + length].move_from(d.window[wpos - dist..wpos - dist + length]);
+                }
             } else if dist == 1 {
                 let b = d.window[wpos - 1];
                 let seed = min(length, 16);

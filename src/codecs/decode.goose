@@ -44,13 +44,21 @@ struct Decoder {
     error: i64 = 0,
 }
 
+let ZERO_DECODER: Decoder = Decoder {
+    kind: GZIP, wire_left: 0, room: 0, reader: codecdf::ZERO_INFLATE,
+    phase: FIXED_HEADER, check: 0, ..
+};
+
 inline fn decoder(kind: i64, max_input: i64, max_output: i64) -> Decoder {
     let valid = (kind == RAW || kind == GZIP || kind == ZLIB) && max_input >= 0 && max_output >= 0;
-    return Decoder {
-        kind: kind, wire_left: max_input, room: max_output, reader: codecdf::inflate_reader(),
-        phase: if kind == RAW { PAYLOAD } else { FIXED_HEADER },
-        check: if kind == ZLIB { 1 } else { 0 }, error: if valid { 0 } else { INVALID }, ..
-    };
+    var d = ZERO_DECODER;
+    d.kind = kind;
+    d.wire_left = max_input;
+    d.room = max_output;
+    d.phase = if kind == RAW { PAYLOAD } else { FIXED_HEADER };
+    d.check = if kind == ZLIB { 1 } else { 0 };
+    d.error = if valid { 0 } else { INVALID };
+    return d;
 }
 
 fn cancel(d: Decoder&) {

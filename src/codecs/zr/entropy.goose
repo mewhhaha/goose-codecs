@@ -279,20 +279,22 @@ fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
     let mask = ((1 as u64) << (log as u64)) - 1;
     let olen = out.len;
     var i: i64 = 0;
-    // Fast 2x-unrolled loop while >= 4 bytes remain for 32-bit refill (max 2*11 = 22 bits).
-    while i + 2 <= olen {
-        if bc < 24 {
-            if bp >= 4 {
-                bp -= 4;
-                bb = (bb << 32) | (binary::u32le(data, bp) as u64);
-                bc += 32;
+    // Fast 4x-unrolled loop with 64-bit refill (max 4*11 = 44 bits).
+    while i + 4 <= olen {
+        if bc < 45 {
+            if bp >= 8 {
+                let take = (63 - bc) >> 3;
+                let w = binary::u64le(data, bp - 8);
+                bb = (bb << ((take * 8) as u64)) | (w >> (((8 - take) * 8) as u64));
+                bp -= take;
+                bc |= 56;
             } else {
                 while bp > 0 && bc <= 56 {
                     bp -= 1;
                     bb = (bb << 8) | (data[bp] as u64);
                     bc += 8;
                 }
-                if bc < 24 { break; }
+                if bc < 45 { break; }
             }
         }
         let e0 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
@@ -301,7 +303,13 @@ fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
         let e1 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
         bc -= (e1 >> 8) as i64;
         out[i + 1] = (e1 & 255) as! u8;
-        i += 2;
+        let e2 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        bc -= (e2 >> 8) as i64;
+        out[i + 2] = (e2 & 255) as! u8;
+        let e3 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        bc -= (e3 >> 8) as i64;
+        out[i + 3] = (e3 & 255) as! u8;
+        i += 4;
     }
     while i < olen {
         while bp > 0 && bc <= 56 {

@@ -659,7 +659,13 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
             if n > 0 {
                 if dist <= at {
                     if dist >= n {
-                        dst[at..at + n].move_from(dst[at - dist..at - dist + n]);
+                        if n <= 16 {
+                            let sbase = at - dist;
+                            var k: i64 = 0;
+                            while k < n { dst[at + k] = dst[sbase + k]; k += 1; }
+                        } else {
+                            dst[at..at + n].move_from(dst[at - dist..at - dist + n]);
+                        }
                     } else if dist == 1 {
                         let b = dst[at - 1];
                         let seed = min(n, 16);

@@ -165,35 +165,44 @@ fn decode(d: zsread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
             zs_next(d);
         }
         if op == dst.len { return ip, op, DRAIN; }
+        // Stream valid RAW blocks chunk-by-chunk directly from src to dst
+        // without stashing into d.stash or bouncing through d.plain.
+        // Only activate when the full declared block fits within room and
+        // declared content size so all error/limit paths stay identical.
+        if d.phase == ZS_BODY && d.kind == 0 && d.stash.len == 0
+            && d.need <= d.room
+            && (d.remaining < 0 || (d.need <= d.remaining && (!d.last || d.need == d.remaining))) {
+            let n = min(d.need, min(src.len - ip, dst.len - op));
+            if n > 0 {
+                let blk = src[ip..ip + n];
+                dst[op..op + n].move_from(blk);
+                if (d.descriptor & 4) != 0 { codeczs::xxh64_update(d.sum, blk); }
+                if !d.last { zsread::remember_slice(d, blk); }
+                ip += n;
+                op += n;
+                d.wire_left -= n;
+                d.need -= n;
+                d.room -= n;
+                if d.remaining >= 0 { d.remaining -= n; }
+            }
+            if d.need == 0 {
+                if !d.last {
+                    d.phase = ZS_HEADER;
+                    d.need = 3;
+                } else if (d.descriptor & 4) != 0 {
+                    d.phase = ZS_HASH;
+                    d.need = 4;
+                } else {
+                    d.phase = ZS_DONE;
+                }
+                continue;
+            }
+            if ip == src.len { return ip, op, NEED_INPUT; }
+            continue;
+        }
         // Fast zero-stash path when input holds the entire needed header/block.
         if d.stash.len == 0 && src.len - ip >= d.need {
             let need = d.need;
-            // Direct zero-bounce RAW block straight into dst.
-            if d.phase == ZS_BODY && d.kind == 0 && dst.len - op >= need {
-                let blk = src[ip..ip + need];
-                ip += need;
-                d.wire_left -= need;
-                d.sent = 0;
-                d.plain_len = 0;
-                if need > d.room { d.error = LIMIT; return ip, op, d.error; }
-                d.room -= need;
-                if d.remaining >= 0 {
-                    d.remaining -= need;
-                    if d.remaining < 0 || (d.last && d.remaining != 0) { d.error = CORRUPT; return ip, op, d.error; }
-                }
-                if need > 0 {
-                    dst[op..op + need].move_from(blk);
-                    op += need;
-                }
-                if (d.descriptor & 4) != 0 { codeczs::xxh64_update(d.sum, blk); }
-                if !d.last {
-                    zsread::remember_slice(d, blk);
-                    d.phase = ZS_HEADER;
-                    d.need = 3;
-                } else if (d.descriptor & 4) != 0 { d.phase = ZS_HASH; d.need = 4; }
-                else { d.phase = ZS_DONE; }
-                continue;
-            }
             let blk = src[ip..ip + need];
             ip += need;
             d.wire_left -= need;

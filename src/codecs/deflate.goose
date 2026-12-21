@@ -150,6 +150,15 @@ struct Deflate {
     window: u8[65536],
 }
 
+let ZERO_DEFLATE: Deflate = Deflate {
+    level: 6, good: 8, lazy: 16, nice: 128, chain: 128,
+    max_dist: DF_MAX_DIST, state: DW_OPEN, err: 0, bw: BitWriter { bits: 0, n: 0 },
+    strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
+    match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
+    total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
+    dict: [], chain_base: DF_WSIZE, head: [0; 32768], prev: [0; 32768], window: [0; 65536],
+};
+
 // A writer at a level from -2 (HuffmanOnly) to 9, -1 the default (6). A
 // level out of range gives a writer that refuses everything with
 // ERR_ARGUMENT (Go's NewWriter returns an error).
@@ -157,15 +166,15 @@ fn deflate_writer(level: i64) -> Deflate {
     let l = if level == DEFAULT_COMPRESSION { 6 } else { level };
     let valid = l >= HUFFMAN_ONLY && l <= BEST_COMPRESSION;
     let index = if valid && l > 0 { l } else { 0 };
-    return Deflate {
-        level: l, good: DF_GOOD[index], lazy: DF_LAZY[index], nice: DF_NICE[index], chain: DF_CHAIN[index],
-        max_dist: DF_MAX_DIST, state: if valid { DW_OPEN } else { DW_FAILED },
-        err: if valid { 0 } else { ERR_ARGUMENT }, bw: bit_writer(),
-        strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
-        match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
-        total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
-        dict: [], chain_base: DF_WSIZE, head: [0; 32768], prev: [0; 32768], window: [0; 65536],
-    };
+    var w = ZERO_DEFLATE;
+    w.level = l;
+    w.good = DF_GOOD[index];
+    w.lazy = DF_LAZY[index];
+    w.nice = DF_NICE[index];
+    w.chain = DF_CHAIN[index];
+    w.state = if valid { DW_OPEN } else { DW_FAILED };
+    w.err = if valid { 0 } else { ERR_ARGUMENT };
+    return w;
 }
 
 fn deflate_set_level(w: Deflate&, level: i64) {
@@ -234,7 +243,7 @@ fn deflate_reset(w: Deflate&) {
     w.ntok = 0;
     for k in 286 { w.lit_freq[k] = 0; }
     for k in 30 { w.dist_freq[k] = 0; }
-    w.head = [0; 32768];
+    w.head = ZERO_DEFLATE.head;
     deflate_set_level(w, level);
     // As Go's Reset: the dictionary again.
     if w.dict.len > 0 {
@@ -282,19 +291,9 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
     loop {
         if w.window[cur + best_len] == bend && w.window[cur] == b0 && w.window[cur + 1] == b1 {
             var len: i64 = 2;
-            var done = false;
-            while len + 8 <= maxlen {
-                let diff = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
-                if diff != 0 {
-                    len += (ctz(diff) >> 3) as i64;
-                    done = true;
-                    break;
-                }
-                len += 8;
-            }
-            if !done {
-                while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
-            }
+            while len + 64 <= maxlen && w.window[cur + len..cur + len + 64] == w.window[scan + len..scan + len + 64] { len += 64; }
+            while len + 16 <= maxlen && w.window[cur + len..cur + len + 16] == w.window[scan + len..scan + len + 16] { len += 16; }
+            while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
             if len > best_len {
                 w.match_start = cur;
                 best_len = len;
@@ -314,7 +313,7 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
 // the end, and takes input into it: the bytes of input taken.
 fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
     if w.strstart >= DF_WSIZE + DF_MAX_DIST {
-        w.window[..DF_WSIZE].move_from(w.window[DF_WSIZE..]);
+        w.window[..DF_WSIZE].move_from(w.window[DF_WSIZE..DF_WINDOW]);
         w.match_start -= DF_WSIZE;
         w.strstart -= DF_WSIZE;
         w.block_start -= DF_WSIZE;
@@ -817,6 +816,29 @@ fn df_stored(w: Deflate&, out: u8[>..]&, from: i64, n: i64, last: bool) {
 // Writes the gathered tokens as one block (or several stored ones),
 // whichever way is smallest.
 fn df_block(w: Deflate&, out: u8[>..]&, last: bool) {
+    // Fast incompressible-stored bypass for large all-literal uniform blocks:
+    // L1 deviation < N/4 and max_freq < 2*avg proves entropy > 7.93 bits/byte,
+    // so dynamic Huffman + tree header cannot beat a stored block.
+    if w.block_start >= 0 && w.ntok == w.block_bytes && w.block_bytes >= 4096 {
+        let avg = w.block_bytes >> 8;
+        var dev: i64 = 0;
+        var mx: i64 = 0;
+        for c in 256 {
+            let f = w.lit_freq[c];
+            if f > mx { mx = f; }
+            let d = f - avg;
+            dev += if d >= 0 { d } else { -d };
+        }
+        if mx < avg * 2 && dev * 4 < w.block_bytes {
+            df_stored(w, out, w.block_start, w.block_bytes, last);
+            w.block_start += w.block_bytes;
+            w.block_bytes = 0;
+            w.ntok = 0;
+            for k in 286 { w.lit_freq[k] = 0; }
+            for k in 30 { w.dist_freq[k] = 0; }
+            return;
+        }
+    }
     w.lit_freq[256] = 1;
     var ll: u8[286] = [0; 286];
     var dl: u8[30] = [0; 30];

@@ -19,24 +19,29 @@ struct Encoder {
     finished: bool = false,
 }
 
+let ZERO_ENCODER: Encoder = Encoder {
+    kind: GZIP,
+    writer: codecdf::ZERO_DEFLATE,
+    checksum: 0,
+    started: false,
+    finished: false,
+};
+
 inline fn encoder(kind: i64, level: i64 = 2) -> Encoder {
     let l = if level == codecdf::DEFAULT_COMPRESSION { 6 } else { level };
     let valid = l >= codecdf::HUFFMAN_ONLY && l <= codecdf::BEST_COMPRESSION;
     let index = if valid && l > 0 { l } else { 0 };
-    return Encoder {
-        kind: kind,
-        writer: codecdf::Deflate {
-            level: l, good: codecdf::DF_GOOD[index], lazy: codecdf::DF_LAZY[index],
-            nice: codecdf::DF_NICE[index], chain: codecdf::DF_CHAIN[index],
-            max_dist: codecdf::DF_MAX_DIST, state: if valid { codecdf::DW_OPEN } else { codecdf::DW_FAILED },
-            err: if valid { 0 } else { codecdf::ERR_ARGUMENT }, bw: codecdf::bit_writer(),
-            strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
-            match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
-            total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
-            dict: [], chain_base: codecdf::DF_WSIZE, head: [0; 32768], prev: [0; 32768], window: [0; 65536],
-        },
-        checksum: if kind == ZLIB { 1 } else { 0 },
-    };
+    var e = ZERO_ENCODER;
+    e.kind = kind;
+    e.writer.level = l;
+    e.writer.good = codecdf::DF_GOOD[index];
+    e.writer.lazy = codecdf::DF_LAZY[index];
+    e.writer.nice = codecdf::DF_NICE[index];
+    e.writer.chain = codecdf::DF_CHAIN[index];
+    e.writer.state = if valid { codecdf::DW_OPEN } else { codecdf::DW_FAILED };
+    e.writer.err = if valid { 0 } else { codecdf::ERR_ARGUMENT };
+    e.checksum = if kind == ZLIB { 1 } else { 0 };
+    return e;
 }
 
 fn begin(e: Encoder&, out: u8[>..]&) -> bool {
@@ -88,14 +93,5 @@ fn finish(e: Encoder&, out: u8[>..]&) -> i64 {
 // admitting a new stream, including when the old writer was cancelled.
 fn restart_http(e: Encoder&, kind: i64) {
     assert(e.writer.level == 2 && e.writer.dict.len == 0);
-    codecdf::deflate_reset(e.writer);
-    e.writer.match_start = 0;
-    e.writer.prev_match = 0;
-    e.writer.window = [0; 65536];
-    e.writer.tokens = [0; 16384];
-    e.writer.prev = [0; 32768];
-    e.kind = kind;
-    e.started = false;
-    e.finished = false;
-    e.checksum = if kind == ZLIB { 1 } else { 0 };
+    e = encoder(kind, 2);
 }

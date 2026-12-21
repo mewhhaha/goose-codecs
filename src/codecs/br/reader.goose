@@ -364,11 +364,12 @@ fn emit_copy(r: Reader&, dst: u8[:], at: i64&, dist: i64, n: i64) {
                     have += step;
                 }
             } else {
+                var have = dist;
                 while done < n {
-                    let src_p = start + done - dist;
-                    let step = min(dist, n - done);
-                    dst[start + done..start + done + step].move_from(dst[src_p..src_p + step]);
+                    let step = min(have, n - done);
+                    dst[start + done..start + done + step].move_from(dst[..step]);
                     done += step;
+                    have += step;
                 }
             }
         }
@@ -575,6 +576,27 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                     }
                 } else {
                     var p1, p2 = prev_at(r, dst, start_at);
+                    while done + 2 <= want {
+                        if bc < 30 {
+                            if bp + 8 > ilen { break; }
+                            bb |= binary::u64le(in_bytes, bp) << (bc as u64);
+                            bp += (63 - bc) >> 3;
+                            bc |= 56;
+                        }
+                        let tid0 = r.maps[lit_map_base + context(lit_mode, p1, p2)] as i64;
+                        let lit0 = fast_sym(r.trees[tid0], bb, bc);
+                        if lit0 < 0 { return false; }
+                        let b0 = lit0 as! u8;
+                        dst[start_at + done] = b0;
+                        let tid1 = r.maps[lit_map_base + context(lit_mode, b0, p1)] as i64;
+                        let lit1 = fast_sym(r.trees[tid1], bb, bc);
+                        if lit1 < 0 { return false; }
+                        let b1 = lit1 as! u8;
+                        dst[start_at + done + 1] = b1;
+                        p2 = b0;
+                        p1 = b1;
+                        done += 2;
+                    }
                     while done < want {
                         if bc < 16 {
                             if bp + 8 > ilen { break; }
@@ -659,7 +681,13 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
             if n > 0 {
                 if dist <= at {
                     if dist >= n {
-                        if n <= 16 {
+                        if n <= 16 && dist >= 8 && at + 16 <= dlen {
+                            let sbase = at - dist;
+                            dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
+                            if n > 8 {
+                                dst[at + 8..at + 16].move_from(dst[sbase + 8..sbase + 16]);
+                            }
+                        } else if n <= 8 {
                             let sbase = at - dist;
                             var k: i64 = 0;
                             while k < n { dst[at + k] = dst[sbase + k]; k += 1; }

@@ -85,15 +85,28 @@ inline fn rev_take(bb: u64, bc: i64&, n: i64) -> i64 {
     return ((bb >> (bc as u64)) & (((1 as u64) << (n as u64)) - 1)) as! i64;
 }
 
-// Compact packed FSE slot: symbol (bits 0..7) | width (bits 8..15) | base (bits 16..31).
-// Shrinks Fse from 12.3 KiB down to 2.0 KiB (6x smaller Reader initialization).
+// Compact packed FSE slot (u64):
+//   bits  0..7 : symbol
+//   bits  8..15: width (number of FSE state bits)
+//   bits 16..31: next-state base
+//   bits 32..39: optional extra bits (LL_BITS / ML_BITS)
+//   bits 40..63: optional base value (LL_BASE / ML_BASE)
+// Bounded vector avoids scalar zero-init loops on Reader construction.
 struct Fse {
     log: i64 = -1,
-    slots: u32[512] = [0; 512],
+    slots: u64[..512] = [],
 }
 
-inline fn pack_slot(sym: i64, width: i64, base: i64) -> u32 {
-    return (sym as! u32) | ((width as! u32) << 8) | ((base as! u32) << 16);
+inline fn pack_slot(sym: i64, width: i64, base: i64) -> u64 {
+    return (sym as! u64) | ((width as! u64) << 8) | ((base as! u64) << 16);
+}
+
+inline fn pack_seq_slot(slot: u64, extra: i64, base_val: i64) -> u64 {
+    return (slot & 0xffffffff) | ((extra as! u64) << 32) | ((base_val as! u64) << 40);
+}
+
+inline fn ensure_fse_slots(t: Fse&) {
+    if t.slots.len < 512 { t.slots.resize(512, 0); }
 }
 
 fn spread(t: Fse&, norm: const i64[:], log: i64) -> bool {
@@ -121,6 +134,7 @@ fn spread(t: Fse&, norm: const i64[:], log: i64) -> bool {
             }
         }
     }
+    ensure_fse_slots(t);
     for i in size {
         let s = syms[i] as i64;
         var value = next[s];
@@ -134,10 +148,10 @@ fn spread(t: Fse&, norm: const i64[:], log: i64) -> bool {
     return true;
 }
 
-fn build_predef(norm: const i64[:], log: i64) -> u32[64] {
+fn build_predef(norm: const i64[:], log: i64) -> u64[64] {
     var f = Fse {};
     assert(spread(f, norm, log));
-    var out: u32[64] = [0; 64];
+    var out: u64[64] = [0; 64];
     let n = 1 << log;
     for i in n { out[i] = f.slots[i]; }
     return out;
@@ -147,9 +161,9 @@ fn build_predef(norm: const i64[:], log: i64) -> u32[64] {
 let PRE_LL_NORM = [4,3,2,2,2,2,2,2,2,2,2,2,2,1,1,1,2,2,2,2,2,2,2,2,2,3,2,1,1,1,1,1,-1,-1,-1,-1];
 let PRE_OF_NORM = [1,1,1,1,1,1,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1];
 let PRE_ML_NORM = [1,4,3,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1,-1,-1,-1,-1,-1,-1];
-let PRE_LL: u32[64] = build_predef(PRE_LL_NORM, 6);
-let PRE_OF: u32[64] = build_predef(PRE_OF_NORM, 5);
-let PRE_ML: u32[64] = build_predef(PRE_ML_NORM, 6);
+let PRE_LL: u64[64] = build_predef(PRE_LL_NORM, 6);
+let PRE_OF: u64[64] = build_predef(PRE_OF_NORM, 5);
+let PRE_ML: u64[64] = build_predef(PRE_ML_NORM, 6);
 
 // Return the byte offset of the first byte following the FSE description.
 fn read_fse(t: Fse&, data: const u8[:], symbols: i64, max_log: i64) -> i64 {
@@ -182,9 +196,10 @@ fn read_fse(t: Fse&, data: const u8[:], symbols: i64, max_log: i64) -> i64 {
 }
 
 // Packed 1-lookup Huffman table: low byte = symbol, high byte = bit width.
+// Bounded vector avoids scalar zero-init loops when blocks use raw/RLE literals.
 struct Huffman {
     log: i64 = 0,
-    table: u16[2048] = [0; 2048],
+    table: u16[..2048] = [],
 }
 
 fn weight_stream(data: const u8[:], weights: u8[:]) -> i64 {
@@ -254,6 +269,7 @@ fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
         base += counts[w] << (w - 1);
         counts[w] = start;
     }
+    if h.table.len < 2048 { h.table.resize(2048, 0); }
     for weight, s in weights[..n + 1] {
         let w = weight as i64;
         if w == 0 { continue; }
@@ -273,7 +289,9 @@ fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
 
 fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
     let log = h.log;
-    if log == 0 { return false; }
+    if log == 0 || h.table.len < 2048 { return false; }
+    let tab = h.table[..2048];
+    assert(tab.len == 2048);
     var bp, bb, bc = rev_init(data);
     if bc < 0 { return false; }
     let mask = ((1 as u64) << (log as u64)) - 1;
@@ -297,16 +315,16 @@ fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
                 if bc < 45 { break; }
             }
         }
-        let e0 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        let e0 = tab[(((bb >> ((bc - log) as u64)) & mask) & 2047) as i64];
         bc -= (e0 >> 8) as i64;
         out[i] = (e0 & 255) as! u8;
-        let e1 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        let e1 = tab[(((bb >> ((bc - log) as u64)) & mask) & 2047) as i64];
         bc -= (e1 >> 8) as i64;
         out[i + 1] = (e1 & 255) as! u8;
-        let e2 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        let e2 = tab[(((bb >> ((bc - log) as u64)) & mask) & 2047) as i64];
         bc -= (e2 >> 8) as i64;
         out[i + 2] = (e2 & 255) as! u8;
-        let e3 = h.table[((bb >> ((bc - log) as u64)) & mask) as i64];
+        let e3 = tab[(((bb >> ((bc - log) as u64)) & mask) & 2047) as i64];
         bc -= (e3 >> 8) as i64;
         out[i + 3] = (e3 & 255) as! u8;
         i += 4;
@@ -319,12 +337,12 @@ fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
         }
         var k: i64 = 0;
         if bc >= log {
-            k = ((bb >> ((bc - log) as u64)) & mask) as i64;
+            k = (((bb >> ((bc - log) as u64)) & mask) & 2047) as i64;
         } else {
             let lmask = ((1 as u64) << (bc as u64)) - 1;
-            k = ((bb & lmask) << ((log - bc) as u64)) as i64;
+            k = (((bb & lmask) << ((log - bc) as u64)) & 2047) as i64;
         }
-        let e = h.table[k];
+        let e = tab[k];
         bc -= (e >> 8) as i64;
         if bc < 0 { return false; }
         out[i] = (e & 255) as! u8;

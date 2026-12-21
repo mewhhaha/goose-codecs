@@ -27,9 +27,7 @@ inline fn reverse_code(v: u32, width: u32) -> u32 {
 }
 
 inline fn load32(data: const u8[:], at: i64) -> u32 {
-    let b = data[at..];
-    assert(b.len >= 4);
-    return (b[0] as u32) | ((b[1] as u32) << 8) | ((b[2] as u32) << 16) | ((b[3] as u32) << 24);
+    return binary::u32le(data, at);
 }
 
 inline fn hash4(v: u32) -> i64 {
@@ -39,31 +37,40 @@ inline fn hash4(v: u32) -> i64 {
 // WBITS=16 permits distances up to 2^16 - 16 (RFC 7932 section 9.1).
 const DIST_LIMIT: i64 = 65520;
 const HASH_SIZE: i64 = 8192;
+let BR_ZERO_HEAD: i32[2048] = [0; 2048];
 
 struct Search {
     base: i64 = 65536,
-    head: i32[8192] = [0; 8192],
-    history: u8[65536] = [0; 65536],
+    head: i32[..8192] = [],
+    history: u8[..65536] = [],
     hist_len: i64 = 0,
+}
+
+inline fn ensure_head(s: Search&) {
+    if s.head.len == 0 {
+        for _ in 4 { s.head.append(BR_ZERO_HEAD); }
+    }
 }
 
 fn remember(s: Search&, raw: const u8[:]) {
     let n = raw.len;
     if n >= 65536 {
-        s.history[..65536].move_from(raw[n - 65536..n]);
+        s.history.clear();
+        s.history.append(raw[n - 65536..n]);
         s.hist_len = 65536;
     } else if s.hist_len + n <= 65536 {
-        s.history[s.hist_len..s.hist_len + n].move_from(raw);
+        s.history.append(raw);
         s.hist_len += n;
     } else {
         let keep = 65536 - n;
         s.history[..keep].move_from(s.history[s.hist_len - keep..s.hist_len]);
-        s.history[keep..65536].move_from(raw);
+        s.history.resize(keep);
+        s.history.append(raw);
         s.hist_len = 65536;
     }
     s.base += n;
     if s.base > 0x70000000 {
-        for k in HASH_SIZE { s.head[k] = 0; }
+        s.head.clear();
         s.base = 65536;
     }
 }
@@ -419,6 +426,7 @@ inline fn match_len(a: const u8[:], p1: i64, b: const u8[:], p2: i64, start: i64
 
 // Returns true if compressed block was emitted, false if incompressible (caller emits stored).
 fn brotli_block(s: Search&, raw: const u8[:], out: u8[>..]&, bits: Bits&) -> bool {
+    ensure_head(s);
     let rlen = raw.len;
     var runs: BrRun[>..] = [];
     let base = s.base;

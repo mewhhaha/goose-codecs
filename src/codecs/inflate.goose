@@ -28,25 +28,58 @@ let IS_FAILED: u8 = 12;
 // Two-level Huffman lookup table:
 // Primary table has 1024 entries (10-bit root):
 //   0                       => invalid code
-//   bit 31 == 0             => direct hit: (sym << 8) | len  (len in 1..10)
-//   bit 31 == 1             => subtable:   (1<<31) | (sub_base << 8) | sub_mask
-// Subtable entry (u16):
-//   0                       => invalid code
-//   otherwise               => (sym << 4) | total_len        (total_len in 11..15)
+//   bit 31 == 1             => subtable: (1<<31) | (sub_base << 8) | sub_mask
+//   bit 31 == 0             => direct entry (same packed layout as subtable u32):
+//     mode 0 (codelens):  (sym << 8) | len
+//     mode 1 (lit/len):
+//       literal (0..255): (sym << 8) | len                  (bits 30..29 == 00)
+//       invalid (286..):  (1<<29) | (sym << 8) | len        (bits 30..29 == 01)
+//       EOB (256):        (1<<30) | len                     (bits 30..29 == 10)
+//       length (257..285):(3<<29) | ((sym-257)<<17) | (base<<8) | (extra<<4) | len
+//     mode 2 (dist):
+//       valid (0..29):    (sym<<23) | (base<<8) | (extra<<4) | len
+//       invalid (30..):   (1<<29) | (30<<23) | len
 let HUFF_ROOT_BITS: i64 = 10;
 let HUFF_ROOT_SIZE: i64 = 1024;
 let HUFF_ROOT_MASK: u64 = 1023;
 let HUFF_SUB_BIT: u32 = 0x80000000;
+let HUFF_KIND_MASK: u32 = 0xE0000000;
+let HUFF_BAD_SYM: u32 = 0x20000000;
+let HUFF_EOB_BIT: u32 = 0x40000000;
+let HUFF_LEN_BITS: u32 = 0x60000000;
 
 struct HuffCode {
     count: i16[16],
     symbol: i16[288],
     table: u32[1024],
-    sub: u16[592],
+    sub: u32[592],
     min: i64,                   // the bits a symbol is decoded from at least (see IS_LEN)
 }
 
 inline fn huff_code() -> HuffCode { HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 1024], sub: [0; 592], min: 0 } }
+
+inline fn huff_pack(sym: i64, l: i64, mode: i64) -> u32 {
+    if mode == 1 {
+        if sym < 256 { return ((sym << 8) | l) as! u32; }
+        if sym == 256 { return HUFF_EOB_BIT | (l as! u32); }
+        if sym < 286 {
+            let idx = sym - 257;
+            let base = LEN_BASE[idx] as i64;
+            let ex = LEN_EXTRA[idx] as i64;
+            return HUFF_LEN_BITS | ((idx as! u32) << 17) | ((base as! u32) << 8) | ((ex as! u32) << 4) | (l as! u32);
+        }
+        return HUFF_BAD_SYM | ((sym as! u32) << 8) | (l as! u32);
+    }
+    if mode == 2 {
+        if sym < 30 {
+            let base = DIST_BASE[sym] as i64;
+            let ex = DIST_EXTRA[sym] as i64;
+            return ((sym as! u32) << 23) | ((base as! u32) << 8) | ((ex as! u32) << 4) | (l as! u32);
+        }
+        return HUFF_BAD_SYM | (30 << 23) | (l as! u32);
+    }
+    return ((sym << 8) | l) as! u32;
+}
 
 struct Inflate {
     max_distance: i64 = 32768,
@@ -77,7 +110,7 @@ inline fn inflate_reader() -> Inflate {
 
 // Builds a canonical Huffman code with a 10-bit primary table and variable-width
 // second-level subtables so every 1..15-bit code decodes in at most two table loads.
-fn huff_build(h: HuffCode&, lengths: const u8[:]) -> bool {
+fn huff_build(h: HuffCode&, lengths: const u8[:], mode: i64 = 0) -> bool {
     for k in 16 { h.count[k] = 0; }
     for l in lengths { h.count[l]++; }
     h.count[0] = 0;
@@ -125,7 +158,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:]) -> bool {
             next[l]++;
             if l <= HUFF_ROOT_BITS {
                 let r = reverse_bits(c, l);
-                let entry = ((sym << 8) | l) as! u32;
+                let entry = huff_pack(sym, l, mode);
                 let step = 1 << l;
                 var k = r;
                 while k < HUFF_ROOT_SIZE {
@@ -165,7 +198,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:]) -> bool {
             let ssize = ((te & 63) as i64) + 1;
             let sl = l - HUFF_ROOT_BITS;
             let rem = reverse_bits(c & ((1 << sl) - 1), sl);
-            let entry = ((sym << 4) | l) as! u16;
+            let entry = huff_pack(sym, l, mode);
             let step = 1 << sl;
             var k = rem;
             while k < ssize {
@@ -206,7 +239,7 @@ fn fixed_lit_code() -> HuffCode {
     for k in 144..256 { l[k] = 9; }
     for k in 256..280 { l[k] = 7; }
     for k in 280..288 { l[k] = 8; }
-    huff_build(h, l);
+    huff_build(h, l, 1);
     return h;
 }
 
@@ -240,47 +273,62 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
             p += (63 - bc) >> 3;
             bc |= 56;
         }
-        let e = h.table[(bb & HUFF_ROOT_MASK) as i64];
-        var sym: i64 = 0;
-        var len: i64 = 0;
-        if (e & HUFF_SUB_BIT) == 0 {
+        var e = h.table[(bb & HUFF_ROOT_MASK) as i64];
+        // Fast literal run: decode up to 3 direct literals without refilling,
+        // and fall straight into match/EOB decoding if a non-literal appears.
+        if (e & HUFF_KIND_MASK) == 0 {
             if e == 0 { ok = false; break; }
-            len = (e & 15) as i64;
-            sym = (e >> 8) as i64;
-        } else {
-            let se = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((e & 63) as u64)) as i64)];
-            if se == 0 { ok = false; break; }
-            len = (se & 15) as i64;
-            sym = (se >> 4) as i64;
+            let l0 = (e & 15) as i64;
+            bb >>= (l0 as u64);
+            bc -= l0;
+            d.window[wpos] = (e >> 8) as! u8;
+            wpos += 1;
+            if wpos > wlimit { continue; }
+            e = h.table[(bb & HUFF_ROOT_MASK) as i64];
+            if (e & HUFF_KIND_MASK) == 0 {
+                if e == 0 { ok = false; break; }
+                let l1 = (e & 15) as i64;
+                bb >>= (l1 as u64);
+                bc -= l1;
+                d.window[wpos] = (e >> 8) as! u8;
+                wpos += 1;
+                if wpos > wlimit || bc < 20 { continue; }
+                e = h.table[(bb & HUFF_ROOT_MASK) as i64];
+                if (e & HUFF_KIND_MASK) == 0 {
+                    if e == 0 { ok = false; break; }
+                    let l2 = (e & 15) as i64;
+                    bb >>= (l2 as u64);
+                    bc -= l2;
+                    d.window[wpos] = (e >> 8) as! u8;
+                    wpos += 1;
+                    continue;
+                }
+                if bc < 20 { continue; }
+            }
         }
+        if (e & HUFF_SUB_BIT) != 0 {
+            e = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((e & 63) as u64)) as i64)];
+            if e == 0 { ok = false; break; }
+            if (e & HUFF_KIND_MASK) == 0 {
+                let l = (e & 15) as i64;
+                bb >>= (l as u64);
+                bc -= l;
+                d.window[wpos] = (e >> 8) as! u8;
+                wpos += 1;
+                continue;
+            }
+        }
+        let kind = e & HUFF_LEN_BITS;
+        let len = (e & 15) as i64;
         bb >>= (len as u64);
         bc -= len;
-        if sym < 256 {
-            d.window[wpos] = sym as! u8;
-            wpos += 1;
-            // Fast 2nd literal without refilling when >= 15 bits remain.
-            if bc >= 15 && wpos < wlimit {
-                let e2 = h.table[(bb & HUFF_ROOT_MASK) as i64];
-                if (e2 & HUFF_SUB_BIT) == 0 && e2 != 0 {
-                    let s2 = (e2 >> 8) as i64;
-                    if s2 < 256 {
-                        let l2 = (e2 & 15) as i64;
-                        bb >>= (l2 as u64);
-                        bc -= l2;
-                        d.window[wpos] = s2 as! u8;
-                        wpos += 1;
-                    }
-                }
-            }
-            continue;
-        }
-        if sym == 256 {
+        if kind == HUFF_EOB_BIT {
             d.state = IS_BLOCK;
             break;
         }
-        if sym >= 286 { ok = false; break; }
-        var length = LEN_BASE[sym - 257] as i64;
-        let le = LEN_EXTRA[sym - 257] as i64;
+        if kind != HUFF_LEN_BITS { ok = false; break; }
+        var length = ((e >> 8) & 511) as i64;
+        let le = ((e >> 4) & 15) as i64;
         if le != 0 {
             length += (bb & (((1 as u64) << (le as u64)) - 1)) as! i64;
             bb >>= (le as u64);
@@ -291,40 +339,46 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
             p += (63 - bc) >> 3;
             bc |= 56;
         }
-        var dsym: i64 = 0;
+        var dist: i64 = 0;
         if fixed {
-            dsym = REV5[(bb & 31) as i64] as i64;
+            let dsym = REV5[(bb & 31) as i64] as i64;
             bb >>= 5;
             bc -= 5;
+            if dsym >= 30 { ok = false; break; }
+            let xe = DIST_EXTRA[dsym] as i64;
+            dist = (DIST_BASE[dsym] as i64) + (if xe != 0 {
+                let v = (bb & (((1 as u64) << (xe as u64)) - 1)) as! i64;
+                bb >>= (xe as u64);
+                bc -= xe;
+                v
+            } else { 0 });
         } else {
-            let de0 = d.distcode.table[(bb & HUFF_ROOT_MASK) as i64];
-            var dlen: i64 = 0;
-            if (de0 & HUFF_SUB_BIT) == 0 {
-                if de0 == 0 { ok = false; break; }
-                dlen = (de0 & 15) as i64;
-                dsym = (de0 >> 8) as i64;
-            } else {
-                let sde = d.distcode.sub[(((de0 >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((de0 & 63) as u64)) as i64)];
-                if sde == 0 { ok = false; break; }
-                dlen = (sde & 15) as i64;
-                dsym = (sde >> 4) as i64;
+            var de = d.distcode.table[(bb & HUFF_ROOT_MASK) as i64];
+            if (de & HUFF_SUB_BIT) != 0 {
+                de = d.distcode.sub[(((de >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((de & 63) as u64)) as i64)];
             }
+            if de == 0 || (de & HUFF_BAD_SYM) != 0 { ok = false; break; }
+            let dlen = (de & 15) as i64;
             bb >>= (dlen as u64);
             bc -= dlen;
+            let xe = ((de >> 4) & 15) as i64;
+            dist = ((de >> 8) & 0x7fff) as i64;
+            if xe != 0 {
+                dist += (bb & (((1 as u64) << (xe as u64)) - 1)) as! i64;
+                bb >>= (xe as u64);
+                bc -= xe;
+            }
         }
-        if dsym >= 30 { ok = false; break; }
-        let xe = DIST_EXTRA[dsym] as i64;
-        let dist = (DIST_BASE[dsym] as i64) + (if xe != 0 {
-            let v = (bb & (((1 as u64) << (xe as u64)) - 1)) as! i64;
-            bb >>= (xe as u64);
-            bc -= xe;
-            v
-        } else { 0 });
         let avail = min(max_dist, if is_full { INFLATE_WINDOW } else { wpos });
         if dist > avail { ok = false; break; }
         if wpos >= dist {
             if dist >= length {
-                if length <= 16 {
+                if length <= 16 && dist >= 8 {
+                    d.window[wpos..wpos + 8].move_from(d.window[wpos - dist..wpos - dist + 8]);
+                    if length > 8 {
+                        d.window[wpos + 8..wpos + 16].move_from(d.window[wpos - dist + 8..wpos - dist + 16]);
+                    }
+                } else if length <= 8 {
                     var k: i64 = 0;
                     let src = wpos - dist;
                     while k < length { d.window[wpos + k] = d.window[src + k]; k += 1; }
@@ -424,7 +478,7 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
         return v;
     }
     // A symbol of h: >= 0, -1 for more input, -2 for an invalid code.
-    fn decode(h: const HuffCode&) -> i64 {
+    fn decode(h: const HuffCode&, mode: i64 = 0) -> i64 {
         loop {
             let e = h.table[(bitbuf & HUFF_ROOT_MASK) as i64];
             if e == 0 {
@@ -434,7 +488,13 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
                 if len <= bitcnt {
                     bitbuf >>= len;
                     bitcnt -= len;
-                    return (e >> 8) as i64;
+                    if mode == 0 { return (e >> 8) as i64; }
+                    if mode == 2 { return ((e >> 23) & 31) as i64; }
+                    let kind = e & HUFF_LEN_BITS;
+                    if kind == 0 { return ((e >> 8) & 255) as i64; }
+                    if kind == HUFF_EOB_BIT { return 256; }
+                    if kind == HUFF_LEN_BITS { return 257 + (((e >> 17) & 31) as i64); }
+                    return ((e >> 8) & 511) as i64;
                 }
             } else if bitcnt >= HUFF_ROOT_BITS + 1 {
                 let sym, slen = huff_slow(h, bitbuf, bitcnt);
@@ -606,9 +666,9 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
             if bad { fail(ERR_DATA); break; }
             if more { break; }
             if d.lengths[256] == 0 { fail(ERR_DATA); break; }
-            if !huff_build(d.lencode, d.lengths[..d.nlen]) { fail(ERR_DATA); break; }
+            if !huff_build(d.lencode, d.lengths[..d.nlen], 1) { fail(ERR_DATA); break; }
             d.lencode.min = max(d.lencode.min, d.lengths[256]);
-            if !huff_build(d.distcode, d.lengths[d.nlen..d.nlen + d.ndist]) { fail(ERR_DATA); break; }
+            if !huff_build(d.distcode, d.lengths[d.nlen..d.nlen + d.ndist], 2) { fail(ERR_DATA); break; }
             d.state = IS_LEN;
         } else if s == IS_LEN {
             if d.wpos == INFLATE_WINDOW {
@@ -622,7 +682,7 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
                 continue;
             }
             if !need(if d.fixed_dist { 7 } else { d.lencode.min }) { break; }
-            let sym = if d.fixed_dist { decode(FIXED_LIT) } else { decode(d.lencode) };
+            let sym = if d.fixed_dist { decode(FIXED_LIT, 1) } else { decode(d.lencode, 1) };
             if sym == -1 { break; }
             if sym < 0 { fail(ERR_DATA); break; }
             if sym < 256 {
@@ -648,7 +708,7 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
                 if !need(5) { break; }
                 sym = REV5[take(5)] as i64;
             } else {
-                sym = decode(d.distcode);
+                sym = decode(d.distcode, 2);
                 if sym == -1 { break; }
                 if sym < 0 { fail(ERR_DATA); break; }
             }

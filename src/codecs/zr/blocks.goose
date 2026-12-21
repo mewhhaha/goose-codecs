@@ -41,7 +41,7 @@ root struct Reader {
 
 inline fn ensure_plain(d: Reader&, need: i64) {
     if d.plain.len < need {
-        let cap = min(d.limit, max(need, max(32768, d.plain.len * 2)));
+        let cap = min(d.limit + 16, max(need, max(32768, d.plain.len * 2)));
         d.plain.resize(cap, 0);
     }
 }
@@ -122,26 +122,55 @@ fn read_literals(d: Reader&, data: const u8[:]) -> i64, i64, i64 {
     return end, -1, size;
 }
 
-inline fn table(f: Fse&, mode: i64, data: const u8[:], at: i64&, pre: const u32[:],
-         log: i64, symbols: i64, max_log: i64) -> bool {
+fn build_predef_packed(pre: const u64[:], log: i64, bits: const i64[:], bases: const i64[:]) -> u64[64] {
+    var out: u64[64] = [0; 64];
+    let n = 1 << log;
+    for i in n {
+        let s = (pre[i] & 255) as i64;
+        out[i] = pack_seq_slot(pre[i], bits[s], bases[s]);
+    }
+    return out;
+}
+
+let PRE_LL_PACKED: u64[64] = build_predef_packed(PRE_LL, 6, codeczs::LL_BITS, codeczs::LL_BASE);
+let PRE_ML_PACKED: u64[64] = build_predef_packed(PRE_ML, 6, codeczs::ML_BITS, codeczs::ML_BASE);
+
+inline fn pack_table(f: Fse&, bits: const i64[:], bases: const i64[:]) {
+    let n = 1 << f.log;
+    for i in n {
+        let e = f.slots[i];
+        let s = (e & 255) as i64;
+        f.slots[i] = pack_seq_slot(e, bits[s], bases[s]);
+    }
+}
+
+inline fn table(f: Fse&, mode: i64, data: const u8[:], at: i64&, pre: const u64[:],
+         log: i64, symbols: i64, max_log: i64, kind: i64) -> bool {
     if mode == 0 {
+        ensure_fse_slots(f);
         let n = 1 << log;
         f.slots[..n].move_from(pre[..n]);
         f.log = log;
         return true;
     }
-    if mode == 3 { return f.log >= 0; }
+    if mode == 3 { return f.log >= 0 && f.slots.len >= 512; }
     if at >= data.len { return false; }
     if mode == 1 {
         let s = data[at] as i64;
         if s >= symbols { return false; }
-        f.slots[0] = pack_slot(s, 0, 0);
+        ensure_fse_slots(f);
+        var slot = pack_slot(s, 0, 0);
+        if kind == 0 { slot = pack_seq_slot(slot, codeczs::LL_BITS[s], codeczs::LL_BASE[s]); }
+        else if kind == 2 { slot = pack_seq_slot(slot, codeczs::ML_BITS[s], codeczs::ML_BASE[s]); }
+        f.slots[0] = slot;
         f.log = 0;
         at += 1;
         return true;
     }
     let n = read_fse(f, data[at..], symbols, max_log);
     if n < 1 { return false; }
+    if kind == 0 { pack_table(f, codeczs::LL_BITS, codeczs::LL_BASE); }
+    else if kind == 2 { pack_table(f, codeczs::ML_BITS, codeczs::ML_BASE); }
     at += n;
     return true;
 }
@@ -216,9 +245,9 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     let flags = data[at] as i64;
     at += 1;
     if (flags & 3) != 0 ||
-       !table(d.ll, flags >> 6, data, at, PRE_LL, 6, 36, 9) ||
-       !table(d.of, (flags >> 4) & 3, data, at, PRE_OF, 5, 32, 8) ||
-       !table(d.ml, (flags >> 2) & 3, data, at, PRE_ML, 6, 53, 9) { return false; }
+       !table(d.ll, flags >> 6, data, at, PRE_LL_PACKED, 6, 36, 9, 0) ||
+       !table(d.of, (flags >> 4) & 3, data, at, PRE_OF, 5, 32, 8, 1) ||
+       !table(d.ml, (flags >> 2) & 3, data, at, PRE_ML_PACKED, 6, 53, 9, 2) { return false; }
 
     let seq_data = data[at..];
     var bp, bb, bc = rev_init(seq_data);
@@ -229,6 +258,11 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     var ms = rev_take(bb, bc, d.ml.log);
     if bc < 0 { return false; }
 
+    let ll_slots = d.ll.slots[..512];
+    let of_slots = d.of.slots[..512];
+    let ml_slots = d.ml.slots[..512];
+    assert(ll_slots.len == 512 && of_slots.len == 512 && ml_slots.len == 512);
+
     var lit_at: i64 = 0;
     var ppos: i64 = 0;
     let limit = d.limit;
@@ -238,47 +272,54 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     var r0 = d.recent[0];
     var r1 = d.recent[1];
     var r2 = d.recent[2];
-    ensure_plain(d, min(limit, max(32768, lit_total + count * 4)));
+    ensure_plain(d, min(limit + 16, max(32768, lit_total + count * 4) + 16));
     var plen = d.plain.len;
 
     var i: i64 = 0;
     while i < count {
-        let le = d.ll.slots[ls];
-        let oe = d.of.slots[os];
-        let me = d.ml.slots[ms];
+        let le = ll_slots[ls & 511];
+        let oe = of_slots[os & 511];
+        let me = ml_slots[ms & 511];
         let osym = (oe & 255) as i64;
-        let msym = (me & 255) as i64;
-        let lsym = (le & 255) as i64;
-
-        rev_refill(seq_data, bp, bb, bc);
+        let mb = ((me >> 32) & 255) as i64;
+        let lb = ((le >> 32) & 255) as i64;
+        let need_len = osym + mb + lb;
+        if bc < need_len {
+            rev_refill(seq_data, bp, bb, bc);
+        }
         let code = (1 << osym) + rev_take(bb, bc, osym);
-        let mb = codeczs::ML_BITS[msym];
-        let lb = codeczs::LL_BITS[lsym];
         if bc < mb + lb { rev_refill(seq_data, bp, bb, bc); }
-        let mlen = codeczs::ML_BASE[msym] + rev_take(bb, bc, mb);
-        let llen = codeczs::LL_BASE[lsym] + rev_take(bb, bc, lb);
+        let mlen = ((me >> 40) as i64) + rev_take(bb, bc, mb);
+        let llen = ((le >> 40) as i64) + rev_take(bb, bc, lb);
 
         if i < last_idx {
             let lnb = ((le >> 8) & 255) as i64;
             let mnb = ((me >> 8) & 255) as i64;
             let onb = ((oe >> 8) & 255) as i64;
             if bc < lnb + mnb + onb { rev_refill(seq_data, bp, bb, bc); }
-            ls = ((le >> 16) as i64) + rev_take(bb, bc, lnb);
-            ms = ((me >> 16) as i64) + rev_take(bb, bc, mnb);
-            os = ((oe >> 16) as i64) + rev_take(bb, bc, onb);
+            ls = (((le >> 16) & 0xffff) as i64) + rev_take(bb, bc, lnb);
+            ms = (((me >> 16) & 0xffff) as i64) + rev_take(bb, bc, mnb);
+            os = (((oe >> 16) & 0xffff) as i64) + rev_take(bb, bc, onb);
         }
         if bc < 0 || lit_at + llen > lit_total || ppos + llen + mlen > limit { return false; }
-        if ppos + llen + mlen > plen {
-            ensure_plain(d, ppos + llen + mlen);
+        if ppos + llen + mlen + 16 > plen {
+            ensure_plain(d, ppos + llen + mlen + 16);
             plen = d.plain.len;
         }
         if llen > 0 {
-            if llen <= 16 {
-                var k: i64 = 0;
+            if llen <= 8 && ppos + 8 <= plen && lit_at + 8 <= lit_total {
+                if raw_lit_off >= 0 {
+                    d.plain[ppos..ppos + 8].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_at + 8]);
+                } else {
+                    d.plain[ppos..ppos + 8].move_from(d.lit[lit_at..lit_at + 8]);
+                }
+            } else if llen <= 8 {
                 if raw_lit_off >= 0 {
                     let sbase = raw_lit_off + lit_at;
+                    var k: i64 = 0;
                     while k < llen { d.plain[ppos + k] = data[sbase + k]; k += 1; }
                 } else {
+                    var k: i64 = 0;
                     while k < llen { d.plain[ppos + k] = d.lit[lit_at + k]; k += 1; }
                 }
             } else if raw_lit_off >= 0 {
@@ -306,8 +347,14 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
             r0 = off;
         }
         if off < 1 || off > win || off > hlen + ppos { return false; }
-        if off <= ppos && off >= mlen {
-            if mlen <= 16 {
+        if off <= ppos && off >= 8 && mlen <= 16 && ppos + 16 <= plen {
+            let sbase = ppos - off;
+            d.plain[ppos..ppos + 8].move_from(d.plain[sbase..sbase + 8]);
+            if mlen > 8 {
+                d.plain[ppos + 8..ppos + 16].move_from(d.plain[sbase + 8..sbase + 16]);
+            }
+        } else if off <= ppos && off >= mlen {
+            if mlen <= 8 {
                 let sbase = ppos - off;
                 var k: i64 = 0;
                 while k < mlen { d.plain[ppos + k] = d.plain[sbase + k]; k += 1; }

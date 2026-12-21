@@ -290,7 +290,17 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
             var len: i64 = 2;
             while len + 64 <= maxlen && w.window[cur + len..cur + len + 64] == w.window[scan + len..scan + len + 64] { len += 64; }
             while len + 16 <= maxlen && w.window[cur + len..cur + len + 16] == w.window[scan + len..scan + len + 16] { len += 16; }
-            while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
+            if len + 8 <= maxlen {
+                let d8 = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
+                if d8 != 0 {
+                    len += (ctz(d8) >> 3) as i64;
+                } else {
+                    len += 8;
+                    while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
+                }
+            } else {
+                while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
+            }
             if len > best_len {
                 w.match_start = cur;
                 best_len = len;

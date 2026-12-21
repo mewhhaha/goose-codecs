@@ -168,6 +168,9 @@ int main(int argc, char **argv) {
     int iters = argc == 5 ? atoi(argv[4]) : 1;
     assert(iters >= 1 && iters <= 1000);
     assert(size > 0 && size <= LIMIT && fread(input, 1, size, stdin) == size);
+    // Pre-fault output pages outside the clock, matching bench_codecs.goose.
+    volatile unsigned char *vo = output;
+    for (size_t p = 0; p < LIMIT; p += 4096) vo[p] = 0;
     int warmup = iters > 1 ? 3 : 0;
     int total_runs = warmup + iters;
     uint64_t total_ns = 0;

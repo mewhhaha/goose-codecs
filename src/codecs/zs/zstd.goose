@@ -20,7 +20,7 @@ let ZSTD_RLE = 1;
 let ZSTD_COMPRESSED = 2;
 let ZSTD_TREELESS = 3;
 // The window the frame declares (128 KiB, §3.1.1.4) and the active encoder
-// history (36 KiB >= 32 KiB cross-block matches), keeping ZstdEncoder compact
+// history (33 KiB >= 32 KiB cross-block matches), keeping ZstdEncoder compact
 // so cold encoder construction avoids zero-filling 286 KiB per stream.
 let ZSTD_WINDOW_LOG = 17;
 let ZSTD_WINDOW = 1 << ZSTD_WINDOW_LOG;

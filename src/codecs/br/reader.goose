@@ -686,17 +686,19 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
             let n = min(dlen - at, r.length);
             if n > 0 {
                 if dist <= at {
-                    if dist >= 8 && n <= 16 && at + 16 <= dlen {
-                        let sbase = at - dist;
-                        dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
-                        if n > 8 {
-                            dst[at + 8..at + 16].move_from(dst[sbase + 8..sbase + 16]);
-                        }
-                    } else if dist >= n {
+                    if dist >= n {
                         let sbase = at - dist;
                         if n == 8 {
                             dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
-                        } else if n < 8 {
+                        } else if n > 8 && n <= 16 {
+                            dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
+                            dst[at + n - 8..at + n].move_from(dst[sbase + n - 8..sbase + n]);
+                        } else if n == 4 {
+                            dst[at..at + 4].move_from(dst[sbase..sbase + 4]);
+                        } else if n > 4 && n < 8 {
+                            dst[at..at + 4].move_from(dst[sbase..sbase + 4]);
+                            dst[at + n - 4..at + n].move_from(dst[sbase + n - 4..sbase + n]);
+                        } else if n < 4 {
                             var k: i64 = 0;
                             while k < n { dst[at + k] = dst[sbase + k]; k += 1; }
                         } else {

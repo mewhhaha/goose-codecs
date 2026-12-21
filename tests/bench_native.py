@@ -59,12 +59,19 @@ def run_one(exe, op, codec, data, iters=1):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trials", type=int, default=15)
-    ap.add_argument("--iters", type=int, default=12, help="In-process iterations per trial (1 = cold single-shot)")
+    ap.add_argument("--iters", type=int, default=None, help="In-process iterations per trial (1 = cold single-shot)")
+    ap.add_argument("--cold", action="store_true", help="Alias for --iters 1 (cold single-shot)")
     ap.add_argument("--driver", default="bench_codecs.goose", choices=["bench_codecs.goose", "stream_cost.goose"])
     ap.add_argument("--opt", default="-O2")
     ap.add_argument("--codecs", default="gzip,br,zstd")
     ap.add_argument("--fixtures", default="jsonl,runs,text,random,b12")
     args = ap.parse_args()
+    if args.cold:
+        if args.iters is not None and args.iters != 1:
+            ap.error("--cold conflicts with --iters != 1")
+        args.iters = 1
+    elif args.iters is None:
+        args.iters = 12
     if args.driver == "stream_cost.goose":
         args.iters = 1
     want_codecs = args.codecs.split(",")

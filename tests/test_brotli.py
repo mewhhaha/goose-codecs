@@ -1,9 +1,11 @@
 """RFC 7932, WOFF2 and streaming HTTP body gates."""
 import hashlib
 import random
+import shutil
 import signal
 import struct
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -111,6 +113,71 @@ class Brotli(unittest.TestCase):
             finally:
                 if p.poll() is None:
                     p.kill()
+
+    def test_output_tail_sentinel(self):
+        # P3-R18-1 regression: Brotli short matches (lengths 3..15 at dist >= 8)
+        # must never overwrite caller buffer bytes at or past reported `made`.
+        driver = """import std;
+import os;
+import codecs.stream;
+import codecs.br.reader;
+import codecs.br_decode;
+
+fn main() {
+    let argv = args();
+    assert(argv.len == 3);
+    let chunk, ok1 = parse_int(argv[1]);
+    let room, ok2 = parse_int(argv[2]);
+    assert(ok1 && ok2 && chunk >= 1 && room >= 1 && room <= 4096);
+    var wire: u8[>..] = [];
+    var part: u8[>..] = [];
+    while read_stdin(part, 32768) {
+        wire.append(part);
+        part.clear();
+    }
+    var br = brread::Reader { wire_left: wire.len, room: 1 << 20, .. };
+    var out: u8[>..] = [];
+    var buf: u8[4096] = [0; 4096];
+    var pos: i64 = 0;
+    while pos < wire.len {
+        let end = min(wire.len, pos + chunk);
+        loop {
+            for k in 4096 { buf[k] = 0xa5; }
+            let used, made, rc = codecs::decode(br, wire[pos..end], buf[..room]);
+            assert(rc >= 0 && made >= 0 && made <= room);
+            for k in made..4096 { assert(buf[k] == 0xa5); }
+            out.append(buf[..made]);
+            pos += used;
+            if rc != codecs::DRAIN { assert(pos == end); break; }
+            assert(used > 0 || made > 0);
+        }
+    }
+    assert(codecs::finish(br) == 0);
+    write_stdout(out);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            shutil.copytree(ROOT / "src/codecs", stage / "codecs")
+            src = stage / "br_tail_sentinel_check.goose"
+            src.write_text(driver)
+            subprocess.run(["./build.sh", str(src)], cwd=ROOT, check=True, timeout=180)
+            exe = ROOT / "build/br_tail_sentinel_check.elf"
+            base = bytes(range(65, 97))
+            for length in (3, 4, 5, 6, 7, 8, 9, 11, 13, 15):
+                for dist in (8, 12, 16, 24):
+                    if dist < length:
+                        continue
+                    plain = base[:dist] + base[:length]
+                    for quality in (1, 4, 11):
+                        wire = brotli.compress(plain, quality=quality)
+                        for chunk, room in ((len(wire), 64), (len(wire), 4096), (5, 48)):
+                            with self.subTest(length=length, dist=dist, quality=quality, chunk=chunk, room=room):
+                                got = subprocess.check_output(
+                                    [exe, str(chunk), str(room)],
+                                    input=wire, timeout=10,
+                                )
+                                self.assertEqual(got, plain)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,10 @@
 import gzip
 from pathlib import Path
 import random
+import shutil
 import struct
 import subprocess
+import tempfile
 import unittest
 import zlib
 
@@ -188,6 +190,91 @@ class Decode(unittest.TestCase):
         decode("zlib", b"\x78\x20", 0, 5)
         decode("gzip", bytes(10), 0, 1)
         decode("unknown", b"abc", 0, 9)
+
+    def test_output_tail_sentinel(self):
+        # P3-R18-1 regression: short matches (lengths 3..15 at dist >= 8) with
+        # spare capacity in the caller's slice must never modify bytes at or
+        # past the reported output count `made`.
+        driver = """import std;
+import os;
+import codecs.stream;
+import codecs.decode;
+import codecs.br.reader;
+import codecs.br_decode;
+
+fn check_decode<T>(d: T&, wire: const u8[:], chunk: i64, room: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    var buf: u8[4096] = [0; 4096];
+    var pos: i64 = 0;
+    while pos < wire.len {
+        let end = min(wire.len, pos + chunk);
+        loop {
+            for k in 4096 { buf[k] = 0xa5; }
+            let used, made, rc = codecs::decode(d, wire[pos..end], buf[..room]);
+            assert(rc >= 0 && made >= 0 && made <= room);
+            for k in made..4096 { assert(buf[k] == 0xa5); }
+            out.append(buf[..made]);
+            pos += used;
+            if rc != codecs::DRAIN { assert(pos == end); break; }
+            assert(used > 0 || made > 0);
+        }
+    }
+    assert(codecs::finish(d) == 0);
+    return out;
+}
+
+fn main() {
+    let argv = args();
+    assert(argv.len == 4);
+    let chunk, ok1 = parse_int(argv[2]);
+    let room, ok2 = parse_int(argv[3]);
+    assert(ok1 && ok2 && chunk >= 1 && room >= 1 && room <= 4096);
+    var wire: u8[>..] = [];
+    var part: u8[>..] = [];
+    while read_stdin(part, 32768) {
+        wire.append(part);
+        part.clear();
+    }
+    if argv[1] == "br" {
+        var br = brread::Reader { wire_left: wire.len, room: 1 << 20, .. };
+        let plain = check_decode(br, wire, chunk, room);
+        write_stdout(plain);
+    } else {
+        let kind = if argv[1] == "gzip" { codecs::GZIP } else { codecs::RAW };
+        var d = codecs::decoder(kind, wire.len, 1 << 20);
+        let plain = check_decode(d, wire, chunk, room);
+        write_stdout(plain);
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            shutil.copytree(ROOT / "src/codecs", stage / "codecs")
+            src = stage / "tail_sentinel_check.goose"
+            src.write_text(driver)
+            subprocess.run(["./build.sh", str(src)], cwd=ROOT, check=True, timeout=180)
+            exe = ROOT / "build/tail_sentinel_check.elf"
+            # Construct payloads ending right after short matches of lengths 3..15 at dist 8..32.
+            base = bytes(range(65, 97))
+            for length in (3, 4, 5, 6, 7, 8, 9, 11, 13, 15):
+                for dist in (8, 12, 16, 24):
+                    if dist < length:
+                        continue
+                    plain = base[:dist] + base[:length]
+                    for mode in ("raw", "gzip"):
+                        c = zlib.compressobj(6, zlib.DEFLATED, FORMATS[mode])
+                        # Append 5 empty sync blocks (+20 wire bytes, 0 plaintext) so
+                        # inflate_fast_out (in_limit = n_in - 16) runs on the short match
+                        # and stops right at EOB with >= 16 spare output bytes in buf.
+                        padded_wire = c.compress(plain) + b"".join(c.flush(zlib.Z_SYNC_FLUSH) for _ in range(5)) + c.flush()
+                        for wire in (stock(mode, plain, level=6), padded_wire):
+                            for chunk, room in ((len(wire), 64), (len(wire), 4096), (7, 48)):
+                                with self.subTest(mode=mode, length=length, dist=dist, wire=len(wire), chunk=chunk, room=room):
+                                    got = subprocess.check_output(
+                                        [exe, mode, str(chunk), str(room)],
+                                        input=wire, timeout=10,
+                                    )
+                                    self.assertEqual(got, plain)
 
     def test_live(self):
         with subprocess.Popen([CLI, "gzip", str(1<<26), str(1<<25), "1", "4096"],

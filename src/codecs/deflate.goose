@@ -140,6 +140,7 @@ struct Deflate {
     ntok: i64,
     lit_freq: u16[286], dist_freq: u16[30],
     tokens: u32[16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
+    dict: u8[..32768],           // the preset dictionary's last 32 KiB, for reset
     // Both tables pack an 11-bit multiplicative key tag in bits 21..31 and
     // (window_pos + chain_base) in bits 0..20, avoiding window reads on 99.95%
     // of hash collisions and avoiding table scans for 31 window slides.
@@ -212,6 +213,8 @@ fn deflate_set_dict(w: Deflate&, dict: const u8[:]) {
     let n = min(dict.len, DF_WSIZE);
     let d = dict[dict.len - n..];
     w.window[..n].move_from(d);
+    w.dict.clear();
+    w.dict.append(d);
     for k in n {
         if k + 3 <= n { df_insert(w, k); }
     }
@@ -239,6 +242,16 @@ fn deflate_reset(w: Deflate&) {
     for k in 30 { w.dist_freq[k] = 0; }
     for k in 32768 { w.head[k] = 0; }
     deflate_set_level(w, level);
+    // As Go's Reset: reseed the preset dictionary if one was configured.
+    if w.state == DW_OPEN && w.level > 0 && w.dict.len > 0 {
+        let n = w.dict.len;
+        w.window[..n].move_from(w.dict[..n]);
+        for k in n {
+            if k + 3 <= n { df_insert(w, k); }
+        }
+        w.strstart = n;
+        w.block_start = n;
+    }
 }
 
 // --- Matching --------------------------------------------------------------

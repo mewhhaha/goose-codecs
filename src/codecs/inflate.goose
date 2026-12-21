@@ -109,7 +109,7 @@ inline fn inflate_reader() -> Inflate {
     return Inflate { max_distance: 32768, state: IS_BLOCK, .. };
 }
 
-// Builds a canonical Huffman code with a 10-bit primary table and variable-width
+// Builds a canonical Huffman code with a 9-bit primary table and variable-width
 // second-level subtables so every 1..15-bit code decodes in at most two table loads.
 fn huff_build(h: HuffCode&, lengths: const u8[:], mode: i64 = 0) -> bool {
     for k in 16 { h.count[k] = 0; }
@@ -211,7 +211,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:], mode: i64 = 0) -> bool {
     return true;
 }
 
-// Decodes a code longer than 10 bits from bits (LSB first, n of them
+// Decodes a code longer than 9 bits from bits (LSB first, n of them
 // valid) when input is near EOF and cannot fill a full subtable index.
 fn huff_slow(h: const HuffCode&, bits: u64, n: i64) -> i64, i64 {
     var code: i64 = 0;
@@ -376,17 +376,19 @@ fn inflate_fast_out(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bit
         if dist > avail { ok = false; break; }
         let take_len = min(length, dlen - cur_op);
         if dist <= wrote_now {
-            if dist >= 8 && take_len <= 16 && cur_op + 16 <= dlen {
-                let src = cur_op - dist;
-                out[cur_op..cur_op + 8].move_from(out[src..src + 8]);
-                if take_len > 8 {
-                    out[cur_op + 8..cur_op + 16].move_from(out[src + 8..src + 16]);
-                }
-            } else if dist >= take_len {
+            if dist >= take_len {
                 let src = cur_op - dist;
                 if take_len == 8 {
                     out[cur_op..cur_op + 8].move_from(out[src..src + 8]);
-                } else if take_len < 8 {
+                } else if take_len > 8 && take_len <= 16 {
+                    out[cur_op..cur_op + 8].move_from(out[src..src + 8]);
+                    out[cur_op + take_len - 8..cur_op + take_len].move_from(out[src + take_len - 8..src + take_len]);
+                } else if take_len == 4 {
+                    out[cur_op..cur_op + 4].move_from(out[src..src + 4]);
+                } else if take_len > 4 && take_len < 8 {
+                    out[cur_op..cur_op + 4].move_from(out[src..src + 4]);
+                    out[cur_op + take_len - 4..cur_op + take_len].move_from(out[src + take_len - 4..src + take_len]);
+                } else if take_len < 4 {
                     var k: i64 = 0;
                     while k < take_len { out[cur_op + k] = out[src + k]; k += 1; }
                 } else {
@@ -485,7 +487,7 @@ fn inflate_fast_out(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bit
 }
 
 // Top-level fast inflate loop: all bitbuffer/cursor variables live in CPU registers.
-// Uses 10-bit 2-level LUT + 64-bit branchless refill + 2x literal fast path.
+// Uses 9-bit 2-level LUT + 64-bit branchless refill + 2x literal fast path.
 fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt: i64&, h: const HuffCode&) -> bool {
     let fixed = d.fixed_dist;
     let max_dist = d.max_distance;

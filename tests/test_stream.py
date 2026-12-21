@@ -2,8 +2,10 @@
 
 import hashlib
 import random
+import shutil
 import struct
 import subprocess
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
@@ -429,6 +431,77 @@ class StreamTest(unittest.TestCase):
                     self.assertEqual(decoded, payload)
                     if len(payload) > 100000:
                         self.assertLess(len(compressed), len(payload)//10)
+
+    def test_deflate_reset_preserves_dict(self):
+        # P2-R18-1 regression: deflate_reset must retain and reseed the preset
+        # dictionary so reset-writer output matches a fresh dictionary writer
+        # byte-for-byte and decodes with stock zlib(zdict=...).
+        driver = """import std;
+import os;
+import binary;
+import codecs.deflate;
+
+fn main() {
+    let argv = args();
+    assert(argv.len == 3);
+    let level, ok1 = parse_int(argv[1]);
+    let dict_len, ok2 = parse_int(argv[2]);
+    assert(ok1 && ok2 && dict_len > 0);
+    var all: u8[>..] = [];
+    var chunk: u8[>..] = [];
+    while read_stdin(chunk, 32768) {
+        all.append(chunk);
+        chunk.clear();
+    }
+    assert(all.len > dict_len);
+    let dict = all[..dict_len];
+    let payload = all[dict_len..];
+
+    var w = codecdf::deflate_writer_dict(level, dict);
+    var warm: u8[>..] = [];
+    for i in 70000 { warm.push(((i * 37 + 13) & 255) as! u8); }
+    var first: u8[>..] = [];
+    assert(codecdf::deflate_write(w, warm, first) == 0);
+    assert(codecdf::deflate_close(w, first) == 0);
+    codecdf::deflate_reset(w);
+    var after_reset: u8[>..] = [];
+    assert(codecdf::deflate_write(w, payload, after_reset) == 0);
+    assert(codecdf::deflate_close(w, after_reset) == 0);
+
+    var fresh = codecdf::deflate_writer_dict(level, dict);
+    var expected: u8[>..] = [];
+    assert(codecdf::deflate_write(fresh, payload, expected) == 0);
+    assert(codecdf::deflate_close(fresh, expected) == 0);
+
+    assert(after_reset.len == expected.len);
+    for i in expected.len { assert(after_reset[i] == expected[i]); }
+    write_stdout(after_reset);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            shutil.copytree(ROOT / "src/codecs", stage / "codecs")
+            src = stage / "dict_reset_check.goose"
+            src.write_text(driver)
+            subprocess.run(["./build.sh", str(src)], cwd=ROOT, check=True, timeout=180)
+            exe = OUT / "dict_reset_check.elf"
+            phrase = b'{"service":"goose-codecs","preset_dictionary_anchor":"keep-after-reset","seq":42}\n'
+            short_dict = phrase * 4
+            # >32 KiB dictionary verifies suffix retention across reset.
+            long_dict = (b"prefix-dropped-" * 400) + (b"x" * 32000) + phrase * 8
+            payload = phrase * 3 + b"tail"
+            for level in (1, 2, 6):
+                for name, dbytes in (("short", short_dict), ("long", long_dict)):
+                    with self.subTest(level=level, dict=name):
+                        wire = subprocess.check_output(
+                            [exe, str(level), str(len(dbytes))],
+                            input=dbytes + payload, timeout=10,
+                        )
+                        dec = zlib.decompressobj(-15, zdict=dbytes)
+                        self.assertEqual(dec.decompress(wire) + dec.flush(), payload)
+                        no_dict = zlib.compressobj(level, zlib.DEFLATED, -15)
+                        plain_wire = no_dict.compress(payload) + no_dict.flush()
+                        self.assertLess(len(wire), len(plain_wire))
 
 
 if __name__ == "__main__":

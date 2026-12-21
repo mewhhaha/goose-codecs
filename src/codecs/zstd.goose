@@ -12,16 +12,17 @@ struct Zstd {
     valid: bool,
 }
 
-let ZERO_ZSTD: Zstd = Zstd {
-    writer: codeczs::ZERO_ZSTD_ENCODER,
-    valid: true,
-};
-
 inline fn zstd(level: i64 = 2) -> Zstd {
     let valid = level >= 1 && level <= 3;
-    var z = ZERO_ZSTD;
+    var z = Zstd { valid: valid, .. };
     z.writer.level = if valid { level } else { 2 };
-    z.valid = valid;
+    codeczs::xxh64_reset(z.writer.check);
+    z.writer.base = codeczs::ZSTD_WINDOW;
+    z.writer.rep0 = 1;
+    z.writer.rep1 = 4;
+    z.writer.rep2 = 8;
+    z.writer.off1 = 1;
+    z.writer.off2 = 4;
     return z;
 }
 

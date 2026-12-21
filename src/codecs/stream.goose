@@ -19,28 +19,22 @@ struct Encoder {
     finished: bool = false,
 }
 
-let ZERO_ENCODER: Encoder = Encoder {
-    kind: GZIP,
-    writer: codecdf::ZERO_DEFLATE,
-    checksum: 0,
-    started: false,
-    finished: false,
-};
-
 inline fn encoder(kind: i64, level: i64 = 2) -> Encoder {
     let l = if level == codecdf::DEFAULT_COMPRESSION { 6 } else { level };
     let valid = l >= codecdf::HUFFMAN_ONLY && l <= codecdf::BEST_COMPRESSION;
     let index = if valid && l > 0 { l } else { 0 };
-    var e = ZERO_ENCODER;
-    e.kind = kind;
+    var e = Encoder { kind: kind, checksum: if kind == ZLIB { 1 } else { 0 }, .. };
     e.writer.level = l;
     e.writer.good = codecdf::DF_GOOD[index];
     e.writer.lazy = codecdf::DF_LAZY[index];
     e.writer.nice = codecdf::DF_NICE[index];
     e.writer.chain = codecdf::DF_CHAIN[index];
+    e.writer.max_dist = codecdf::DF_MAX_DIST;
     e.writer.state = if valid { codecdf::DW_OPEN } else { codecdf::DW_FAILED };
     e.writer.err = if valid { 0 } else { codecdf::ERR_ARGUMENT };
-    e.checksum = if kind == ZLIB { 1 } else { 0 };
+    e.writer.match_length = 2;
+    e.writer.prev_length = 2;
+    e.writer.chain_base = codecdf::DF_WSIZE;
     return e;
 }
 

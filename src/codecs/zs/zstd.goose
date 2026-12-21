@@ -94,13 +94,9 @@ struct ZstdEncoder {
     win: u8[ZSTD_WIN_SIZE],
 }
 
-let ZERO_ZSTD_ENCODER: ZstdEncoder = ZstdEncoder { level: ZSTD_DEFAULT_LEVEL, check: Xxh64 { .. }, .. };
-
 fn zstd_encoder(level: i64 = ZSTD_DEFAULT_LEVEL) -> ZstdEncoder {
     assert(level >= 1 && level <= ZSTD_MAX_LEVEL);
-    var e = ZERO_ZSTD_ENCODER;
-    e.level = level;
-    return e;
+    return ZstdEncoder { level: level, check: Xxh64 { .. }, .. };
 }
 
 // Starts e over as a new stream, as zstd_encoder(level) would make it. The

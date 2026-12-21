@@ -150,15 +150,6 @@ struct Deflate {
     window: u8[65536],
 }
 
-let ZERO_DEFLATE: Deflate = Deflate {
-    level: 6, good: 8, lazy: 16, nice: 128, chain: 128,
-    max_dist: DF_MAX_DIST, state: DW_OPEN, err: 0, bw: BitWriter { bits: 0, n: 0 },
-    strstart: 0, lookahead: 0, block_start: 0, block_bytes: 0,
-    match_length: 2, match_start: 0, prev_length: 2, prev_match: 0, match_available: false,
-    total_in: 0, ntok: 0, lit_freq: [0; 286], dist_freq: [0; 30], tokens: [0; 16384],
-    dict: [], chain_base: DF_WSIZE, head: [0; 32768], prev: [0; 32768], window: [0; 65536],
-};
-
 // A writer at a level from -2 (HuffmanOnly) to 9, -1 the default (6). A
 // level out of range gives a writer that refuses everything with
 // ERR_ARGUMENT (Go's NewWriter returns an error).
@@ -166,14 +157,20 @@ fn deflate_writer(level: i64) -> Deflate {
     let l = if level == DEFAULT_COMPRESSION { 6 } else { level };
     let valid = l >= HUFFMAN_ONLY && l <= BEST_COMPRESSION;
     let index = if valid && l > 0 { l } else { 0 };
-    var w = ZERO_DEFLATE;
-    w.level = l;
-    w.good = DF_GOOD[index];
-    w.lazy = DF_LAZY[index];
-    w.nice = DF_NICE[index];
-    w.chain = DF_CHAIN[index];
-    w.state = if valid { DW_OPEN } else { DW_FAILED };
-    w.err = if valid { 0 } else { ERR_ARGUMENT };
+    var w = Deflate {
+        level: l,
+        good: DF_GOOD[index],
+        lazy: DF_LAZY[index],
+        nice: DF_NICE[index],
+        chain: DF_CHAIN[index],
+        max_dist: DF_MAX_DIST,
+        state: if valid { DW_OPEN } else { DW_FAILED },
+        err: if valid { 0 } else { ERR_ARGUMENT },
+        match_length: 2,
+        prev_length: 2,
+        chain_base: DF_WSIZE,
+        ..
+    };
     return w;
 }
 
@@ -243,7 +240,7 @@ fn deflate_reset(w: Deflate&) {
     w.ntok = 0;
     for k in 286 { w.lit_freq[k] = 0; }
     for k in 30 { w.dist_freq[k] = 0; }
-    w.head = ZERO_DEFLATE.head;
+    for k in 32768 { w.head[k] = 0; }
     deflate_set_level(w, level);
     // As Go's Reset: the dictionary again.
     if w.dict.len > 0 {

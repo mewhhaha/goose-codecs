@@ -17,7 +17,7 @@ inline fn zstd(level: i64 = 2) -> Zstd {
     var z = Zstd { valid: valid, .. };
     z.writer.level = if valid { level } else { 2 };
     codeczs::xxh64_reset(z.writer.check);
-    z.writer.base = codeczs::ZSTD_WINDOW;
+    z.writer.base = codeczs::ZSTD_HIST;
     z.writer.rep0 = 1;
     z.writer.rep1 = 4;
     z.writer.rep2 = 8;

@@ -116,28 +116,18 @@ fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
     let dlen = data.len;
     var i: i64 = 0;
     while i + 64 <= dlen {
-        let s = data[i..i + 64];
-        assert(s.len == 64);
-        let w1 = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24) |
-                 ((s[4] as u64) << 32) | ((s[5] as u64) << 40) | ((s[6] as u64) << 48) | ((s[7] as u64) << 56);
-        let w2 = (s[8] as u64) | ((s[9] as u64) << 8) | ((s[10] as u64) << 16) | ((s[11] as u64) << 24) |
-                 ((s[12] as u64) << 32) | ((s[13] as u64) << 40) | ((s[14] as u64) << 48) | ((s[15] as u64) << 56);
-        let w3 = (s[16] as u64) | ((s[17] as u64) << 8) | ((s[18] as u64) << 16) | ((s[19] as u64) << 24) |
-                 ((s[20] as u64) << 32) | ((s[21] as u64) << 40) | ((s[22] as u64) << 48) | ((s[23] as u64) << 56);
-        let w4 = (s[24] as u64) | ((s[25] as u64) << 8) | ((s[26] as u64) << 16) | ((s[27] as u64) << 24) |
-                 ((s[28] as u64) << 32) | ((s[29] as u64) << 40) | ((s[30] as u64) << 48) | ((s[31] as u64) << 56);
+        let w1 = binary::u64le(data, i);
+        let w2 = binary::u64le(data, i + 8);
+        let w3 = binary::u64le(data, i + 16);
+        let w4 = binary::u64le(data, i + 24);
         let t1 = v1 + w1 * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
         let t2 = v2 + w2 * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
         let t3 = v3 + w3 * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
         let t4 = v4 + w4 * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
-        let w5 = (s[32] as u64) | ((s[33] as u64) << 8) | ((s[34] as u64) << 16) | ((s[35] as u64) << 24) |
-                 ((s[36] as u64) << 32) | ((s[37] as u64) << 40) | ((s[38] as u64) << 48) | ((s[39] as u64) << 56);
-        let w6 = (s[40] as u64) | ((s[41] as u64) << 8) | ((s[42] as u64) << 16) | ((s[43] as u64) << 24) |
-                 ((s[44] as u64) << 32) | ((s[45] as u64) << 40) | ((s[46] as u64) << 48) | ((s[47] as u64) << 56);
-        let w7 = (s[48] as u64) | ((s[49] as u64) << 8) | ((s[50] as u64) << 16) | ((s[51] as u64) << 24) |
-                 ((s[52] as u64) << 32) | ((s[53] as u64) << 40) | ((s[54] as u64) << 48) | ((s[55] as u64) << 56);
-        let w8 = (s[56] as u64) | ((s[57] as u64) << 8) | ((s[58] as u64) << 16) | ((s[59] as u64) << 24) |
-                 ((s[60] as u64) << 32) | ((s[61] as u64) << 40) | ((s[62] as u64) << 48) | ((s[63] as u64) << 56);
+        let w5 = binary::u64le(data, i + 32);
+        let w6 = binary::u64le(data, i + 40);
+        let w7 = binary::u64le(data, i + 48);
+        let w8 = binary::u64le(data, i + 56);
         let t5 = v1 + w5 * XXH_P2; v1 = ((t5 << 31) | (t5 >> 33)) * XXH_P1;
         let t6 = v2 + w6 * XXH_P2; v2 = ((t6 << 31) | (t6 >> 33)) * XXH_P1;
         let t7 = v3 + w7 * XXH_P2; v3 = ((t7 << 31) | (t7 >> 33)) * XXH_P1;
@@ -145,16 +135,10 @@ fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
         i += 64;
     }
     while i + 32 <= dlen {
-        let s = data[i..i + 32];
-        assert(s.len == 32);
-        let w1 = (s[0] as u64) | ((s[1] as u64) << 8) | ((s[2] as u64) << 16) | ((s[3] as u64) << 24) |
-                 ((s[4] as u64) << 32) | ((s[5] as u64) << 40) | ((s[6] as u64) << 48) | ((s[7] as u64) << 56);
-        let w2 = (s[8] as u64) | ((s[9] as u64) << 8) | ((s[10] as u64) << 16) | ((s[11] as u64) << 24) |
-                 ((s[12] as u64) << 32) | ((s[13] as u64) << 40) | ((s[14] as u64) << 48) | ((s[15] as u64) << 56);
-        let w3 = (s[16] as u64) | ((s[17] as u64) << 8) | ((s[18] as u64) << 16) | ((s[19] as u64) << 24) |
-                 ((s[20] as u64) << 32) | ((s[21] as u64) << 40) | ((s[22] as u64) << 48) | ((s[23] as u64) << 56);
-        let w4 = (s[24] as u64) | ((s[25] as u64) << 8) | ((s[26] as u64) << 16) | ((s[27] as u64) << 24) |
-                 ((s[28] as u64) << 32) | ((s[29] as u64) << 40) | ((s[30] as u64) << 48) | ((s[31] as u64) << 56);
+        let w1 = binary::u64le(data, i);
+        let w2 = binary::u64le(data, i + 8);
+        let w3 = binary::u64le(data, i + 16);
+        let w4 = binary::u64le(data, i + 24);
         let t1 = v1 + w1 * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
         let t2 = v2 + w2 * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
         let t3 = v3 + w3 * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;

@@ -161,23 +161,32 @@ static size_t run_zstd_decode(size_t size) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 4);
+    assert(argc == 4 || argc == 5);
     int encode = !strcmp(argv[1], "encode");
     assert(encode || !strcmp(argv[1], "decode"));
     size_t size = strtoul(argv[3], NULL, 10);
+    int iters = argc == 5 ? atoi(argv[4]) : 1;
+    assert(iters >= 1 && iters <= 1000);
     assert(size > 0 && size <= LIMIT && fread(input, 1, size, stdin) == size);
-    uint64_t t0 = clock_ns();
+    int warmup = iters > 1 ? 3 : 0;
+    int total_runs = warmup + iters;
+    uint64_t total_ns = 0;
     size_t out_len = 0;
-    if (!strcmp(argv[2], "gzip")) {
-        out_len = encode ? run_gzip_encode(size) : run_gzip_decode(size);
-    } else if (!strcmp(argv[2], "br")) {
-        out_len = encode ? run_br_encode(size) : run_br_decode(size);
-    } else if (!strcmp(argv[2], "zstd")) {
-        out_len = encode ? run_zstd_encode(size) : run_zstd_decode(size);
-    } else {
-        abort();
+    for (int r = 0; r < total_runs; r++) {
+        uint64_t t0 = clock_ns();
+        if (!strcmp(argv[2], "gzip")) {
+            out_len = encode ? run_gzip_encode(size) : run_gzip_decode(size);
+        } else if (!strcmp(argv[2], "br")) {
+            out_len = encode ? run_br_encode(size) : run_br_decode(size);
+        } else if (!strcmp(argv[2], "zstd")) {
+            out_len = encode ? run_zstd_encode(size) : run_zstd_decode(size);
+        } else {
+            abort();
+        }
+        uint64_t dt = clock_ns() - t0;
+        if (r >= warmup) total_ns += dt;
     }
-    uint64_t elapsed = clock_ns() - t0;
+    uint64_t elapsed = total_ns / (uint64_t)iters;
     assert(fwrite(&elapsed, 8, 1, stdout) == 1);
     assert(fwrite(output, 1, out_len, stdout) == out_len);
     return 0;

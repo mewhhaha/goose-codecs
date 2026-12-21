@@ -466,12 +466,19 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
     var bc: i64 = 32 - (rem_shift as i64);
 
     let cmd_tid = r.groups[1].base + r.groups[1].current;
+    let cmd_tree .= r.trees[cmd_tid];
     let lit_single_tree = r.groups[0].trees == 1;
     let lit_map_base = r.groups[0].current * 64;
-    let lit_tid0 = r.maps[lit_map_base] as i64;
+    let lmap = r.maps[lit_map_base..lit_map_base + 64];
+    let lit_tid0 = lmap[0] as i64;
     let lit_mode = r.modes[r.groups[0].current] as i64;
+    let lut_base = 630 + 512 * lit_mode;
+    let lut_a = DATA[lut_base..lut_base + 256];
+    let lut_b = DATA[lut_base + 256..lut_base + 512];
     let dist_base = r.groups[2].base;
     let dist_map_off = r.dist_map_base + r.groups[2].current * 4;
+    let dmap = r.maps[dist_map_off..dist_map_off + 4];
+    assert(lmap.len == 64 && lut_a.len == 256 && lut_b.len == 256 && dmap.len == 4);
     let post = r.post;
     let direct = r.direct;
     let post_mask = (1 << post) - 1;
@@ -496,7 +503,7 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                 bp += (63 - bc) >> 3;
                 bc |= 56;
             }
-            let code = fast_sym(r.trees[cmd_tid], bb, bc);
+            let code = fast_sym(cmd_tree, bb, bc);
             if code < 0 { return false; }
             let cell = CELLS[code >> 6];
             let ins = (cell & 24) + ((code >> 3) & 7);
@@ -583,12 +590,12 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                             bp += (63 - bc) >> 3;
                             bc |= 56;
                         }
-                        let tid0 = r.maps[lit_map_base + context(lit_mode, p1, p2)] as i64;
+                        let tid0 = lmap[(lut_a[p1 as i64] | lut_b[p2 as i64]) as i64] as i64;
                         let lit0 = fast_sym(r.trees[tid0], bb, bc);
                         if lit0 < 0 { return false; }
                         let b0 = lit0 as! u8;
                         dst[start_at + done] = b0;
-                        let tid1 = r.maps[lit_map_base + context(lit_mode, b0, p1)] as i64;
+                        let tid1 = lmap[(lut_a[b0 as i64] | lut_b[p1 as i64]) as i64] as i64;
                         let lit1 = fast_sym(r.trees[tid1], bb, bc);
                         if lit1 < 0 { return false; }
                         let b1 = lit1 as! u8;
@@ -604,8 +611,7 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                             bp += (63 - bc) >> 3;
                             bc |= 56;
                         }
-                        let ctx = context(lit_mode, p1, p2);
-                        let tid = r.maps[lit_map_base + ctx] as i64;
+                        let tid = lmap[(lut_a[p1 as i64] | lut_b[p2 as i64]) as i64] as i64;
                         let lit = fast_sym(r.trees[tid], bb, bc);
                         if lit < 0 { return false; }
                         let b = lit as! u8;
@@ -636,7 +642,7 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                     bc |= 56;
                 }
                 let ctx = min(3, r.length - 2);
-                let tid = dist_base + (r.maps[dist_map_off + ctx] as i64);
+                let tid = dist_base + (dmap[ctx] as i64);
                 code = fast_sym(r.trees[tid], bb, bc);
                 if code < 0 { return false; }
             }
@@ -680,7 +686,13 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
             let n = min(dlen - at, r.length);
             if n > 0 {
                 if dist <= at {
-                    if dist >= n {
+                    if dist >= 8 && n <= 16 && at + 16 <= dlen {
+                        let sbase = at - dist;
+                        dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
+                        if n > 8 {
+                            dst[at + 8..at + 16].move_from(dst[sbase + 8..sbase + 16]);
+                        }
+                    } else if dist >= n {
                         let sbase = at - dist;
                         if n == 8 {
                             dst[at..at + 8].move_from(dst[sbase..sbase + 8]);

@@ -138,16 +138,15 @@ struct Deflate {
     match_available: bool,
     total_in: i64,
     ntok: i64,
-    lit_freq: i64[286], dist_freq: i64[30],
+    lit_freq: u16[286], dist_freq: u16[30],
     tokens: u32[16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
-    dict: u8[..32768],          // the preset dictionary's last 32 KiB, for reset
-    // Both tables hold positions relative to a common origin starting at
-    // DF_WSIZE so zero-initialized entries (0 - DF_WSIZE < 0) are empty
-    // without non-zero sentinel fill loops.
+    // Both tables pack an 11-bit multiplicative key tag in bits 21..31 and
+    // (window_pos + chain_base) in bits 0..20, avoiding window reads on 99.95%
+    // of hash collisions and avoiding table scans for 31 window slides.
     chain_base: i64,
-    head: i32[32768],
-    prev: i32[32768],
-    window: u8[65536],
+    head: u32[32768],
+    prev: u32[32768],
+    window: u8[65544],
 }
 
 // A writer at a level from -2 (HuffmanOnly) to 9, -1 the default (6). A
@@ -213,8 +212,6 @@ fn deflate_set_dict(w: Deflate&, dict: const u8[:]) {
     let n = min(dict.len, DF_WSIZE);
     let d = dict[dict.len - n..];
     w.window[..n].move_from(d);
-    w.dict.clear();
-    w.dict.append(d);
     for k in n {
         if k + 3 <= n { df_insert(w, k); }
     }
@@ -242,12 +239,6 @@ fn deflate_reset(w: Deflate&) {
     for k in 30 { w.dist_freq[k] = 0; }
     for k in 32768 { w.head[k] = 0; }
     deflate_set_level(w, level);
-    // As Go's Reset: the dictionary again.
-    if w.dict.len > 0 {
-        var d: u8[..32768] = [];
-        d.append(w.dict[..]);
-        deflate_set_dict(w, d);
-    }
 }
 
 // --- Matching --------------------------------------------------------------
@@ -255,17 +246,20 @@ fn deflate_reset(w: Deflate&) {
 inline fn df_hash3(v: u32) -> i64 { return ((v * 2654435761) >> (32 - 15)) as i64; }
 
 inline fn df_prefix(w: const Deflate&, p: i64) -> u32 {
-    return (w.window[p] as u32) << 16 | (w.window[p + 1] as u32) << 8 | w.window[p + 2];
+    let x = binary::u32le(w.window, p);
+    return ((x & 0xff) << 16) | (x & 0xff00) | ((x >> 16) & 0xff);
 }
 
 // Inserts the string at p into its hash chain: the previous head.
 inline fn df_insert(w: Deflate&, p: i64) -> i64 {
     let key = df_prefix(w, p);
-    let h = df_hash3(key);
-    let old = w.head[h] as i64;
-    w.prev[p & (DF_WSIZE - 1)] = old as! i32;
-    w.head[h] = (p + w.chain_base) as! i32;
-    return old - w.chain_base;
+    let hmul = key * 2654435761;
+    let h = (hmul >> 17) as i64;
+    let tag = (hmul << 15) & 0xffe00000;
+    let old = w.head[h];
+    w.prev[p & (DF_WSIZE - 1)] = old;
+    w.head[h] = tag | ((p + w.chain_base) as! u32);
+    return ((old & 0x1fffff) as i64) - w.chain_base;
 }
 
 // The longest match at strstart along the chain from cur (zlib's
@@ -281,34 +275,47 @@ fn df_longest_match(w: Deflate&, cur_match: i64) -> i64 {
     if nice > w.lookahead { nice = w.lookahead; }
     if best_len >= maxlen { return maxlen; }
     let base = w.chain_base;
-    let b0 = w.window[scan];
-    let b1 = w.window[scan + 1];
-    var bend = w.window[scan + best_len];
+    let win = w.window[..];
+    let ptab = w.prev[..];
+    let b0 = win[scan];
+    let b1 = win[scan + 1];
+    let s0 = binary::u64le(win, scan);
+    var bend = win[scan + best_len];
     var cur = cur_match;
     loop {
-        if w.window[cur + best_len] == bend && w.window[cur] == b0 && w.window[cur + 1] == b1 {
+        if win[cur + best_len] == bend && win[cur] == b0 && win[cur + 1] == b1 {
             var len: i64 = 2;
-            while len + 64 <= maxlen && w.window[cur + len..cur + len + 64] == w.window[scan + len..scan + len + 64] { len += 64; }
-            while len + 16 <= maxlen && w.window[cur + len..cur + len + 16] == w.window[scan + len..scan + len + 16] { len += 16; }
-            if len + 8 <= maxlen {
-                let d8 = binary::u64le(w.window, cur + len) ^ binary::u64le(w.window, scan + len);
-                if d8 != 0 {
-                    len += (ctz(d8) >> 3) as i64;
+            if maxlen >= 8 {
+                let d0 = binary::u64le(win, cur) ^ s0;
+                if d0 != 0 {
+                    len = (ctz(d0) >> 3) as i64;
                 } else {
-                    len += 8;
-                    while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
+                    len = 8;
+                    var done = false;
+                    while len + 8 <= maxlen {
+                        let d8 = binary::u64le(win, cur + len) ^ binary::u64le(win, scan + len);
+                        if d8 != 0 {
+                            len += (ctz(d8) >> 3) as i64;
+                            done = true;
+                            break;
+                        }
+                        len += 8;
+                    }
+                    if !done {
+                        while len < maxlen && win[cur + len] == win[scan + len] { len++; }
+                    }
                 }
             } else {
-                while len < maxlen && w.window[cur + len] == w.window[scan + len] { len++; }
+                while len < maxlen && win[cur + len] == win[scan + len] { len++; }
             }
             if len > best_len {
                 w.match_start = cur;
                 best_len = len;
                 if len >= nice { break; }
-                if best_len < maxlen { bend = w.window[scan + best_len]; }
+                if best_len < maxlen { bend = win[scan + best_len]; }
             }
         }
-        let next = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
+        let next = ((ptab[cur & (DF_WSIZE - 1)] & 0x1fffff) as i64) - base;
         chain--;
         if next < limit || next < 0 || chain == 0 { break; }
         cur = next;
@@ -325,17 +332,20 @@ fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
         w.strstart -= DF_WSIZE;
         w.block_start -= DF_WSIZE;
         w.chain_base += DF_WSIZE;
-        // Slide 31 times before scanning the tables. All positions fit
-        // in i32 and remain >= DF_WSIZE; 0 always decodes as expired.
+        // Slide 31 times before scanning the tables. All positions fit in
+        // bits 0..20 and remain >= DF_WSIZE; 0 always decodes as expired.
         if w.chain_base == 32 * DF_WSIZE {
-            let shift = (w.chain_base - DF_WSIZE) as! i32;
+            let shift = (w.chain_base - DF_WSIZE) as! u32;
+            let min_keep = shift + (DF_WSIZE as! u32);
             for k in DF_HASH_SIZE {
-                let v = w.head[k] - shift;
-                w.head[k] = if v < (DF_WSIZE as! i32) { 0 } else { v };
+                let e = w.head[k];
+                let pv = e & 0x1fffff;
+                w.head[k] = if pv < min_keep { 0 } else { (e & 0xffe00000) | (pv - shift) };
             }
             for k in DF_WSIZE {
-                let v = w.prev[k] - shift;
-                w.prev[k] = if v < (DF_WSIZE as! i32) { 0 } else { v };
+                let e = w.prev[k];
+                let pv = e & 0x1fffff;
+                w.prev[k] = if pv < min_keep { 0 } else { (e & 0xffe00000) | (pv - shift) };
             }
             w.chain_base = DF_WSIZE;
         }
@@ -352,15 +362,15 @@ fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
 fn df_lit(w: Deflate&, c: u8) {
     w.tokens[w.ntok] = c;
     w.ntok++;
-    w.lit_freq[c]++;
+    w.lit_freq[c] += 1;
     w.block_bytes++;
 }
 
 fn df_match(w: Deflate&, dist: i64, len: i64) {
     w.tokens[w.ntok] = (1 << 31 | (dist - 1) << 8 | (len - 3)) as! u32;
     w.ntok++;
-    w.lit_freq[257 + (DF_LEN_CODE[len - 3] as i64)]++;
-    w.dist_freq[df_dist_code(dist)]++;
+    w.lit_freq[257 + (DF_LEN_CODE[len - 3] as i64)] += 1;
+    w.dist_freq[df_dist_code(dist)] += 1;
     w.block_bytes += len;
 }
 
@@ -377,29 +387,43 @@ fn df_greedy_literals(w: Deflate&, flush: bool) {
     let dist = w.max_dist;
     let depth = w.chain;
     let base = w.chain_base;
+    let win = w.window[..];
+    let htab = w.head[..];
+    let ptab = w.prev[..];
+    let toks = w.tokens[..];
+    let lfreq = w.lit_freq[..];
     var pos = start;
-    var key = ((w.window[pos] as u32) << 8) | (w.window[pos + 1] as u32);
+    var b0 = win[pos];
+    var b1 = win[pos + 1];
+    var key = ((b0 as u32) << 8) | (b1 as u32);
     var token = w.ntok;
     while pos < stop {
-        key = ((key << 8) | (w.window[pos + 2] as u32)) & 0xffffff;
-        let c = key >> 16;
-        let hash = df_hash3(key);
-        let head = w.head[hash];
-        var cur = (head as i64) - base;
+        let b2 = win[pos + 2];
+        key = ((key << 8) | (b2 as u32)) & 0xffffff;
+        let hmul = key * 2654435761;
+        let hash = (hmul >> 17) as i64;
+        let tag = (hmul << 15) & 0xffe00000;
+        let head = htab[hash];
+        var entry = head;
+        var cur = ((entry & 0x1fffff) as i64) - base;
         let limit = if pos > dist { pos - dist } else { 0 };
         if cur >= limit {
             var left = depth;
-            while cur >= limit && df_prefix(w, cur) != key {
+            while cur >= limit {
+                if (entry & 0xffe00000) == tag && win[cur] == b0 && win[cur + 1] == b1 && win[cur + 2] == b2 { break; }
                 left--;
                 if left == 0 { break; }
-                cur = (w.prev[cur & (DF_WSIZE - 1)] as i64) - base;
+                entry = ptab[cur & (DF_WSIZE - 1)];
+                cur = ((entry & 0x1fffff) as i64) - base;
             }
             if cur >= limit && left > 0 { break; }
         }
-        w.prev[pos & (DF_WSIZE - 1)] = head;
-        w.head[hash] = (pos + base) as! i32;
-        w.tokens[token] = c;
-        w.lit_freq[c as i64]++;
+        ptab[pos & (DF_WSIZE - 1)] = head;
+        htab[hash] = tag | ((pos + base) as! u32);
+        toks[token] = b0 as u32;
+        lfreq[b0 as i64] += 1;
+        b0 = b1;
+        b1 = b2;
         pos++;
         token++;
     }
@@ -511,16 +535,17 @@ struct SymFreq { freq: i64, sym: i64 }
 // order), its longest codes then moved up the tree until it fits (miniz's
 // method). A code with one symbol gets a second, so that every code is
 // complete.
-fn df_build_lengths(freq: const i64[:], maxbits: i64, lengths: u8[:]) {
+fn df_build_lengths(freq: const u16[:], maxbits: i64, lengths: u8[:]) {
     let n = freq.len;
     for k in n { lengths[k] = 0; }
     var a: SymFreq[288] = [SymFreq { freq: 0, sym: 0 }; 288];
     var used: i64 = 0;
     var peak: i64 = 0;
     for k in n {
-        if freq[k] > 0 {
+        let f = freq[k] as i64;
+        if f > 0 {
             used++;
-            peak = max(peak, freq[k]);
+            peak = max(peak, f);
         }
     }
     if used == 0 { return; }
@@ -528,7 +553,7 @@ fn df_build_lengths(freq: const i64[:], maxbits: i64, lengths: u8[:]) {
     // Inserting by ascending symbol preserves the comparison sort's ties.
     if used >= 96 && peak < 256 {
         var next: i64[256] = [0; 256];
-        for k in n { next[freq[k]]++; }
+        for k in n { next[freq[k] as i64]++; }
         var offset = 0;
         for count in 1..peak + 1 {
             let nsyms = next[count];
@@ -536,7 +561,7 @@ fn df_build_lengths(freq: const i64[:], maxbits: i64, lengths: u8[:]) {
             offset += nsyms;
         }
         for k in n {
-            let count = freq[k];
+            let count = freq[k] as i64;
             if count > 0 {
                 a[next[count]] = SymFreq { freq: count, sym: k };
                 next[count]++;
@@ -545,8 +570,9 @@ fn df_build_lengths(freq: const i64[:], maxbits: i64, lengths: u8[:]) {
     } else {
         var j = 0;
         for k in n {
-            if freq[k] > 0 {
-                a[j] = SymFreq { freq: freq[k], sym: k };
+            let f = freq[k] as i64;
+            if f > 0 {
+                a[j] = SymFreq { freq: f, sym: k };
                 j++;
             }
         }
@@ -731,9 +757,9 @@ let DF_CL_EXTRA: i64[19] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3
 // The bits of the block's symbols with the given lengths (extra bits too).
 fn df_data_bits(w: const Deflate&, ll: const u8[:], dl: const u8[:]) -> i64 {
     var bits: i64 = 0;
-    for s in 286 { bits += w.lit_freq[s] * (ll[s]); }
-    for s in 29 { bits += w.lit_freq[257 + s] * (LEN_EXTRA[s]); }
-    for s in 30 { bits += w.dist_freq[s] * ((dl[s]) + (DIST_EXTRA[s])); }
+    for s in 286 { bits += (w.lit_freq[s] as i64) * (ll[s] as i64); }
+    for s in 29 { bits += (w.lit_freq[257 + s] as i64) * (LEN_EXTRA[s] as i64); }
+    for s in 30 { bits += (w.dist_freq[s] as i64) * ((dl[s] as i64) + (DIST_EXTRA[s] as i64)); }
     return bits;
 }
 
@@ -848,14 +874,14 @@ fn df_block(w: Deflate&, out: u8[>..]&, last: bool) {
     for k in hdist { lens[hlit + k] = dl[k]; }
     var syms: u16[316] = [0; 316];
     let nsyms = df_rle_lengths(lens[..hlit + hdist], syms);
-    var clfreq: i64[19] = [0; 19];
-    for k in nsyms { clfreq[syms[k] & 0xff]++; }
+    var clfreq: u16[19] = [0; 19];
+    for k in nsyms { clfreq[syms[k] & 0xff] += 1; }
     var cll: u8[19] = [0; 19];
     df_build_lengths(clfreq, 7, cll);
     var hclen: i64 = 19;
     while hclen > 4 && cll[CODE_ORDER[hclen - 1]] == 0 { hclen--; }
     var dyn_bits: i64 = 3 + 5 + 5 + 4 + 3 * hclen;
-    for s in 19 { dyn_bits += clfreq[s] * ((cll[s]) + DF_CL_EXTRA[s]); }
+    for s in 19 { dyn_bits += (clfreq[s] as i64) * ((cll[s] as i64) + DF_CL_EXTRA[s]); }
     dyn_bits += df_data_bits(w, ll, dl);
     let fixed_dl: u8[30] = [5; 30];
     let fixed_bits = 3 + df_data_bits(w, DF_FIXED_LIT_LEN, fixed_dl);

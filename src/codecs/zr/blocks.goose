@@ -39,11 +39,15 @@ root struct Reader {
     ml: Fse = Fse {},
 }
 
-inline fn ensure_plain(d: Reader&, need: i64) {
-    if d.plain.len < need {
-        let cap = min(d.limit + 16, max(need, max(32768, d.plain.len * 2)));
-        d.plain.resize(cap, 0);
+inline fn ensure_plain_buf(plain: u8[>..]&, limit: i64, need: i64) {
+    if plain.len < need {
+        let cap = min(limit + 16, max(need, max(32768, plain.len * 2)));
+        plain.resize(cap, 0);
     }
+}
+
+inline fn ensure_plain(d: Reader&, need: i64) {
+    ensure_plain_buf(d.plain, d.limit, need);
 }
 
 inline fn ensure_lit(d: Reader&, need: i64) {
@@ -112,12 +116,16 @@ fn read_literals(d: Reader&, data: const u8[:]) -> i64, i64, i64 {
         let step = (size + 3) / 4;
         if at + 6 > end || step * 3 > size { return -1, -1, 0; }
         let jump = at;
-        at += 6;
-        for i in 4 {
-            let stop = if i == 3 { end } else { at + little(data[jump + 2 * i..jump + 2 * i + 2]) };
-            if stop > end || !literals(d.huff, data[at..stop], d.lit[i * step..min(size, (i + 1) * step)]) { return -1, -1, 0; }
-            at = stop;
-        }
+        let s0 = at + 6;
+        let s1 = s0 + little(data[jump..jump + 2]);
+        let s2 = s1 + little(data[jump + 2..jump + 4]);
+        let s3 = s2 + little(data[jump + 4..jump + 6]);
+        if s1 > end || s2 > end || s3 > end { return -1, -1, 0; }
+        if !literals4(
+            d.huff,
+            data[s0..s1], data[s1..s2], data[s2..s3], data[s3..end],
+            d.lit[0..step], d.lit[step..2 * step], d.lit[2 * step..3 * step], d.lit[3 * step..size],
+        ) { return -1, -1, 0; }
     }
     return end, -1, size;
 }
@@ -188,31 +196,31 @@ inline fn distance(d: Reader&, code: i64, empty: bool) -> i64 {
     return value;
 }
 
-// Writes `len` match bytes at d.plain[start..start+len] (caller ensured capacity).
-fn match_bytes_at(d: Reader&, start: i64, off: i64, len: i64) {
+// Writes `len` match bytes at plain[start..start+len] (caller ensured capacity).
+fn match_bytes_at(plain: u8[:], history: const u8[:], head: i64, start: i64, off: i64, len: i64) {
     let end = start + len;
     var at = start;
     if off > start {
         let n = min(off - start, len);
-        var pos = d.head + start - off;
-        if pos < 0 { pos += d.history.len; }
-        let first = min(n, d.history.len - pos);
-        d.plain[at..at + first].move_from(d.history[pos..pos + first]);
+        var pos = head + start - off;
+        if pos < 0 { pos += history.len; }
+        let first = min(n, history.len - pos);
+        plain[at..at + first].move_from(history[pos..pos + first]);
         at += first;
         if n > first {
-            d.plain[at..at + n - first].move_from(d.history[..n - first]);
+            plain[at..at + n - first].move_from(history[..n - first]);
             at += n - first;
         }
         if at == end { return; }
     }
     if off == 1 {
-        fill_rle(d.plain[at..end], d.plain[at - 1]);
+        fill_rle(plain[at..end], plain[at - 1]);
         return;
     }
     let src = at - off;
     while at < end {
         let n = min(end - at, at - src);
-        d.plain[at..at + n].move_from(d.plain[src..src + n]);
+        plain[at..at + n].move_from(plain[src..src + n]);
         at += n;
     }
 }
@@ -263,17 +271,17 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     let ml_slots = d.ml.slots[..512];
     assert(ll_slots.len == 512 && of_slots.len == 512 && ml_slots.len == 512);
 
+    let limit = d.limit;
+    ensure_plain_buf(d.plain, limit, min(limit + 16, max(32768, lit_total + count * 8) + 16));
+    var plen = d.plain.len;
     var lit_at: i64 = 0;
     var ppos: i64 = 0;
-    let limit = d.limit;
     let win = d.window;
     let hlen = d.history.len;
     let last_idx = count - 1;
     var r0 = d.recent[0];
     var r1 = d.recent[1];
     var r2 = d.recent[2];
-    ensure_plain(d, min(limit + 16, max(32768, lit_total + count * 4) + 16));
-    var plen = d.plain.len;
 
     var i: i64 = 0;
     while i < count {
@@ -284,26 +292,65 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
         let mb = ((me >> 32) & 255) as i64;
         let lb = ((le >> 32) & 255) as i64;
         let need_len = osym + mb + lb;
-        if bc < need_len {
-            rev_refill(seq_data, bp, bb, bc);
+        if bc <= 32 {
+            if bp >= 8 {
+                let tk = (63 - bc) >> 3;
+                let w = binary::u64le(seq_data, bp - 8);
+                bb = (bb << ((tk * 8) as u64)) | (w >> (((8 - tk) * 8) as u64));
+                bp -= tk;
+                bc |= 56;
+            } else {
+                rev_refill(seq_data, bp, bb, bc);
+            }
         }
-        let code = (1 << osym) + rev_take(bb, bc, osym);
-        if bc < mb + lb { rev_refill(seq_data, bp, bb, bc); }
-        let mlen = ((me >> 40) as i64) + rev_take(bb, bc, mb);
-        let llen = ((le >> 40) as i64) + rev_take(bb, bc, lb);
+        var code: i64 = 0;
+        var mlen: i64 = 0;
+        var llen: i64 = 0;
+        if bc >= need_len {
+            bc -= osym;
+            code = (1 << osym) + (((bb >> (bc as u64)) & (((1 as u64) << (osym as u64)) - 1)) as! i64);
+            bc -= mb;
+            mlen = ((me >> 40) as i64) + (((bb >> (bc as u64)) & (((1 as u64) << (mb as u64)) - 1)) as! i64);
+            bc -= lb;
+            llen = ((le >> 40) as i64) + (((bb >> (bc as u64)) & (((1 as u64) << (lb as u64)) - 1)) as! i64);
+        } else {
+            rev_refill(seq_data, bp, bb, bc);
+            code = (1 << osym) + rev_take(bb, bc, osym);
+            if bc < mb + lb { rev_refill(seq_data, bp, bb, bc); }
+            mlen = ((me >> 40) as i64) + rev_take(bb, bc, mb);
+            llen = ((le >> 40) as i64) + rev_take(bb, bc, lb);
+        }
 
         if i < last_idx {
             let lnb = ((le >> 8) & 255) as i64;
             let mnb = ((me >> 8) & 255) as i64;
             let onb = ((oe >> 8) & 255) as i64;
-            if bc < lnb + mnb + onb { rev_refill(seq_data, bp, bb, bc); }
-            ls = (((le >> 16) & 0xffff) as i64) + rev_take(bb, bc, lnb);
-            ms = (((me >> 16) & 0xffff) as i64) + rev_take(bb, bc, mnb);
-            os = (((oe >> 16) & 0xffff) as i64) + rev_take(bb, bc, onb);
+            let need_st = lnb + mnb + onb;
+            if bc < need_st {
+                if bp >= 8 && bc >= 0 {
+                    let tk = (63 - bc) >> 3;
+                    let w = binary::u64le(seq_data, bp - 8);
+                    bb = (bb << ((tk * 8) as u64)) | (w >> (((8 - tk) * 8) as u64));
+                    bp -= tk;
+                    bc |= 56;
+                } else {
+                    rev_refill(seq_data, bp, bb, bc);
+                }
+            }
+            if bc >= need_st {
+                bc -= lnb;
+                ls = (((le >> 16) & 0xffff) as i64) + (((bb >> (bc as u64)) & (((1 as u64) << (lnb as u64)) - 1)) as! i64);
+                bc -= mnb;
+                ms = (((me >> 16) & 0xffff) as i64) + (((bb >> (bc as u64)) & (((1 as u64) << (mnb as u64)) - 1)) as! i64);
+                bc -= onb;
+                os = (((oe >> 16) & 0xffff) as i64) + (((bb >> (bc as u64)) & (((1 as u64) << (onb as u64)) - 1)) as! i64);
+            } else {
+                bc = -1;
+            }
         }
         if bc < 0 || lit_at + llen > lit_total || ppos + llen + mlen > limit { return false; }
         if ppos + llen + mlen + 16 > plen {
-            ensure_plain(d, ppos + llen + mlen + 16);
+            ensure_plain_buf(d.plain, limit, ppos + llen + mlen + 16);
             plen = d.plain.len;
         }
         if llen > 0 {
@@ -362,7 +409,7 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
                 d.plain[ppos..ppos + mlen].move_from(d.plain[ppos - off..ppos - off + mlen]);
             }
         } else {
-            match_bytes_at(d, ppos, off, mlen);
+            match_bytes_at(d.plain[..], d.history, d.head, ppos, off, mlen);
         }
         ppos += mlen;
         i += 1;
@@ -373,7 +420,7 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     let tail = lit_total - lit_at;
     if bp != 0 || bc != 0 || ppos + tail > limit { return false; }
     if tail > 0 {
-        ensure_plain(d, ppos + tail);
+        ensure_plain_buf(d.plain, limit, ppos + tail);
         if raw_lit_off >= 0 {
             d.plain[ppos..ppos + tail].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_total]);
         } else {

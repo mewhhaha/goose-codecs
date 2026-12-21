@@ -26,7 +26,7 @@ def fixtures():
     yield "b12", b12_block * 8
 
 
-def build_binaries(work, opt):
+def build_binaries(work, opt, driver_name="bench_codecs.goose"):
     stock = work / "stock_codecs"
     subprocess.run(
         ["gcc", "-O2", "-march=native", str(ROOT / "tests/stock_codecs.c"),
@@ -36,18 +36,22 @@ def build_binaries(work, opt):
     stage = work / "goose_stage"
     stage.mkdir()
     shutil.copytree(ROOT / "src/codecs", stage / "codecs")
-    driver = stage / "stream_cost.goose"
-    shutil.copyfile(ROOT / "tests/stream_cost.goose", driver)
+    driver = stage / driver_name
+    shutil.copyfile(ROOT / "tests" / driver_name, driver)
     env = dict(os.environ, GOOSE_OPT=opt, GOOSEW_DAEMON="0")
     subprocess.run([str(ROOT / "build.sh"), str(driver)], cwd=ROOT, env=env, check=True)
+    stem = Path(driver_name).stem
     goose = work / "goose_codecs.elf"
-    shutil.copyfile(ROOT / "build/stream_cost.elf", goose)
+    shutil.copyfile(ROOT / f"build/{stem}.elf", goose)
     goose.chmod(0o755)
     return stock, goose
 
 
-def run_one(exe, op, codec, data):
-    out = subprocess.check_output([str(exe), op, codec, str(len(data))], input=data, timeout=30)
+def run_one(exe, op, codec, data, iters=1):
+    cmd = [str(exe), op, codec, str(len(data))]
+    if iters > 1:
+        cmd.append(str(iters))
+    out = subprocess.check_output(cmd, input=data, timeout=60)
     (ns,) = struct.unpack_from("<Q", out)
     return ns, out[8:]
 
@@ -55,17 +59,22 @@ def run_one(exe, op, codec, data):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trials", type=int, default=15)
+    ap.add_argument("--iters", type=int, default=12, help="In-process iterations per trial (1 = cold single-shot)")
+    ap.add_argument("--driver", default="bench_codecs.goose", choices=["bench_codecs.goose", "stream_cost.goose"])
     ap.add_argument("--opt", default="-O2")
     ap.add_argument("--codecs", default="gzip,br,zstd")
     ap.add_argument("--fixtures", default="jsonl,runs,text,random,b12")
     args = ap.parse_args()
+    if args.driver == "stream_cost.goose":
+        args.iters = 1
     want_codecs = args.codecs.split(",")
     want_fixtures = set(args.fixtures.split(","))
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        stock, goose = build_binaries(work, args.opt)
-        print(f"=== goose-codecs ({args.opt}) vs Native C Stock (zlib/libbrotli/libzstd), {args.trials} rotated trials ===")
+        stock, goose = build_binaries(work, args.opt, args.driver)
+        mode = f"warm x{args.iters}" if args.iters > 1 else "cold 1-shot"
+        print(f"=== goose-codecs ({args.opt}, {args.driver}, {mode}) vs Native C Stock (zlib/libbrotli/libzstd), {args.trials} rotated trials ===")
         print(f"{'Case':<22} {'Wire S/G':>15} {'Stock p50':>10} {'Goose p50':>10} {'Goose p95':>10} {'MiB/s S/G':>14} {'Ratio':>8} {'Verdict':>7}")
         wins = 0
         total = 0
@@ -81,7 +90,7 @@ def main():
                     for turn in range(-2, args.trials):
                         order = ("stock", "goose") if turn % 2 == 0 else ("goose", "stock")
                         for arm in order:
-                            ns, res = run_one(stock if arm == "stock" else goose, op, codec, src)
+                            ns, res = run_one(stock if arm == "stock" else goose, op, codec, src, args.iters)
                             if arm == "stock":
                                 if sres is None:
                                     sres = res

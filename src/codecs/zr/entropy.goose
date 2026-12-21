@@ -287,6 +287,34 @@ fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
     return used;
 }
 
+fn literals_tail(tab: const u16[:], log: i64, mask: u64, data: const u8[:], bp0: i64, bb0: u64, bc0: i64, out: u8[:], i0: i64) -> bool {
+    var bp = bp0;
+    var bb = bb0;
+    var bc = bc0;
+    var i = i0;
+    let olen = out.len;
+    while i < olen {
+        while bp > 0 && bc <= 56 {
+            bp -= 1;
+            bb = (bb << 8) | (data[bp] as u64);
+            bc += 8;
+        }
+        var k: i64 = 0;
+        if bc >= log {
+            k = (((bb >> ((bc - log) as u64)) & mask) & 2047) as i64;
+        } else {
+            let lmask = ((1 as u64) << (bc as u64)) - 1;
+            k = (((bb & lmask) << ((log - bc) as u64)) & 2047) as i64;
+        }
+        let e = tab[k];
+        bc -= (e >> 8) as i64;
+        if bc < 0 { return false; }
+        out[i] = (e & 255) as! u8;
+        i += 1;
+    }
+    return bp == 0 && bc == 0;
+}
+
 fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
     let log = h.log;
     if log == 0 || h.table.len < 2048 { return false; }
@@ -329,24 +357,86 @@ fn literals(h: const Huffman&, data: const u8[:], out: u8[:]) -> bool {
         out[i + 3] = (e3 & 255) as! u8;
         i += 4;
     }
-    while i < olen {
-        while bp > 0 && bc <= 56 {
-            bp -= 1;
-            bb = (bb << 8) | (data[bp] as u64);
-            bc += 8;
+    return literals_tail(tab, log, mask, data, bp, bb, bc, out, i);
+}
+
+// 4-stream interleaved Zstd Huffman decoder: decodes all 4 independent streams
+// in lockstep (4x ILP on dependent table lookups + bit shifts).
+fn literals4(
+    h: const Huffman&,
+    d0: const u8[:], d1: const u8[:], d2: const u8[:], d3: const u8[:],
+    o0: u8[:], o1: u8[:], o2: u8[:], o3: u8[:],
+) -> bool {
+    let log = h.log;
+    if log == 0 || h.table.len < 2048 { return false; }
+    let tab = h.table[..2048];
+    assert(tab.len == 2048);
+    var bp0, bb0, bc0 = rev_init(d0);
+    var bp1, bb1, bc1 = rev_init(d1);
+    var bp2, bb2, bc2 = rev_init(d2);
+    var bp3, bb3, bc3 = rev_init(d3);
+    if bc0 < 0 || bc1 < 0 || bc2 < 0 || bc3 < 0 { return false; }
+    let mask = ((1 as u64) << (log as u64)) - 1;
+    let common = min(min(o0.len, o1.len), min(o2.len, o3.len));
+    var i: i64 = 0;
+    while i + 2 <= common {
+        if bc0 < 23 {
+            if bp0 < 8 { break; }
+            let t0 = (63 - bc0) >> 3;
+            let w0 = binary::u64le(d0, bp0 - 8);
+            bb0 = (bb0 << ((t0 * 8) as u64)) | (w0 >> (((8 - t0) * 8) as u64));
+            bp0 -= t0; bc0 |= 56;
         }
-        var k: i64 = 0;
-        if bc >= log {
-            k = (((bb >> ((bc - log) as u64)) & mask) & 2047) as i64;
-        } else {
-            let lmask = ((1 as u64) << (bc as u64)) - 1;
-            k = (((bb & lmask) << ((log - bc) as u64)) & 2047) as i64;
+        if bc1 < 23 {
+            if bp1 < 8 { break; }
+            let t1 = (63 - bc1) >> 3;
+            let w1 = binary::u64le(d1, bp1 - 8);
+            bb1 = (bb1 << ((t1 * 8) as u64)) | (w1 >> (((8 - t1) * 8) as u64));
+            bp1 -= t1; bc1 |= 56;
         }
-        let e = tab[k];
-        bc -= (e >> 8) as i64;
-        if bc < 0 { return false; }
-        out[i] = (e & 255) as! u8;
-        i += 1;
+        if bc2 < 23 {
+            if bp2 < 8 { break; }
+            let t2 = (63 - bc2) >> 3;
+            let w2 = binary::u64le(d2, bp2 - 8);
+            bb2 = (bb2 << ((t2 * 8) as u64)) | (w2 >> (((8 - t2) * 8) as u64));
+            bp2 -= t2; bc2 |= 56;
+        }
+        if bc3 < 23 {
+            if bp3 < 8 { break; }
+            let t3 = (63 - bc3) >> 3;
+            let w3 = binary::u64le(d3, bp3 - 8);
+            bb3 = (bb3 << ((t3 * 8) as u64)) | (w3 >> (((8 - t3) * 8) as u64));
+            bp3 -= t3; bc3 |= 56;
+        }
+        let a0 = tab[(((bb0 >> ((bc0 - log) as u64)) & mask) & 2047) as i64];
+        let a1 = tab[(((bb1 >> ((bc1 - log) as u64)) & mask) & 2047) as i64];
+        let a2 = tab[(((bb2 >> ((bc2 - log) as u64)) & mask) & 2047) as i64];
+        let a3 = tab[(((bb3 >> ((bc3 - log) as u64)) & mask) & 2047) as i64];
+        bc0 -= (a0 >> 8) as i64;
+        bc1 -= (a1 >> 8) as i64;
+        bc2 -= (a2 >> 8) as i64;
+        bc3 -= (a3 >> 8) as i64;
+        o0[i] = (a0 & 255) as! u8;
+        o1[i] = (a1 & 255) as! u8;
+        o2[i] = (a2 & 255) as! u8;
+        o3[i] = (a3 & 255) as! u8;
+
+        let b0 = tab[(((bb0 >> ((bc0 - log) as u64)) & mask) & 2047) as i64];
+        let b1 = tab[(((bb1 >> ((bc1 - log) as u64)) & mask) & 2047) as i64];
+        let b2 = tab[(((bb2 >> ((bc2 - log) as u64)) & mask) & 2047) as i64];
+        let b3 = tab[(((bb3 >> ((bc3 - log) as u64)) & mask) & 2047) as i64];
+        bc0 -= (b0 >> 8) as i64;
+        bc1 -= (b1 >> 8) as i64;
+        bc2 -= (b2 >> 8) as i64;
+        bc3 -= (b3 >> 8) as i64;
+        o0[i + 1] = (b0 & 255) as! u8;
+        o1[i + 1] = (b1 & 255) as! u8;
+        o2[i + 1] = (b2 & 255) as! u8;
+        o3[i + 1] = (b3 & 255) as! u8;
+        i += 2;
     }
-    return bp == 0 && bc == 0;
+    return literals_tail(tab, log, mask, d0, bp0, bb0, bc0, o0, i)
+        && literals_tail(tab, log, mask, d1, bp1, bb1, bc1, o1, i)
+        && literals_tail(tab, log, mask, d2, bp2, bb2, bc2, o2, i)
+        && literals_tail(tab, log, mask, d3, bp3, bb3, bc3, o3, i);
 }

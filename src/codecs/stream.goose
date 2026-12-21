@@ -86,6 +86,6 @@ fn finish(e: Encoder&, out: u8[>..]&) -> i64 {
 // Reuse that allocation in place. Clear all payload storage before
 // admitting a new stream, including when the old writer was cancelled.
 fn restart_http(e: Encoder&, kind: i64) {
-    assert(e.writer.level == 2 && e.writer.dict.len == 0);
+    assert(e.writer.level == 2);
     e = encoder(kind, 2);
 }

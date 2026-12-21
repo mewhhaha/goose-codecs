@@ -33,15 +33,36 @@ fn decode(d: brread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
         }
         if op == dst.len { return ip, op, result(DRAIN); }
         if d.remaining > d.room && d.phase != brread::SKIP { return ip, op, result(LIMIT); }
-        // Fast direct zero-bounce copy for aligned PLAIN blocks when input buffer is empty.
-        if d.phase == brread::PLAIN && d.remaining > 0 && d.bits.bit == d.bits.bytes.len * 8 && ip < src.len {
-            let n = min(d.remaining, min(dst.len - op, src.len - ip));
-            dst[op..op + n].move_from(src[ip..ip + n]);
-            ip += n;
-            op += n;
-            d.remaining -= n;
-            d.room -= n;
-            continue;
+        // Fast direct zero-bounce copy for aligned PLAIN blocks: drain any
+        // buffered prefix first, then copy straight from src to dst.
+        if d.phase == brread::PLAIN && d.remaining > 0 {
+            let bpos = d.bits.bit >> 3;
+            let bavail = d.bits.bytes.len - bpos;
+            if bavail > 0 {
+                let n = min(d.remaining, min(dst.len - op, bavail));
+                dst[op..op + n].move_from(d.bits.bytes[bpos..bpos + n]);
+                d.bits.bit += n * 8;
+                op += n;
+                d.remaining -= n;
+                d.room -= n;
+                if d.remaining > 0 && op < dst.len && d.bits.bit == d.bits.bytes.len * 8 && ip < src.len {
+                    let m = min(d.remaining, min(dst.len - op, src.len - ip));
+                    dst[op..op + m].move_from(src[ip..ip + m]);
+                    ip += m;
+                    op += m;
+                    d.remaining -= m;
+                    d.room -= m;
+                }
+                continue;
+            } else if ip < src.len {
+                let n = min(d.remaining, min(dst.len - op, src.len - ip));
+                dst[op..op + n].move_from(src[ip..ip + n]);
+                ip += n;
+                op += n;
+                d.remaining -= n;
+                d.room -= n;
+                continue;
+            }
         }
         // Fast fused 64-bit-bitbuffer COMMAND/INSERT/DISTANCE/COPY loop.
         if d.remaining > 0 && d.phase >= brread::COMMAND && d.phase <= brread::DISTANCE {

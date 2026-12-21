@@ -36,8 +36,10 @@ struct ZstdLits {
     bytes: i64[4],
 }
 
-// Plans the block's literals, `lits`, into l.
-fn plan_literals(lits: const u8[:], l: ZstdLits&) {
+// Plans the block's literals, `lits`, into l. When `has_prev` is true,
+// tries RFC 8878 §3.1.1.3.1.4 treeless reuse of the prior block's Huffman
+// table (skipping tree rebuild and header description when `fast_reuse`).
+fn plan_literals(lits: const u8[:], l: ZstdLits&, has_prev: bool, prev_len: const u8[:], prev_code: const u16[:], fast_reuse: bool) {
     let n = lits.len;
     l.n = n;
     l.kind = ZSTD_RAW;
@@ -109,13 +111,43 @@ fn plan_literals(lits: const u8[:], l: ZstdLits&) {
     // (HUF_compress_internal), which saves building the code.
     guard most > (n >> 7) + 4 else { return; }
 
+    let syms = top + 1;
+    if has_prev {
+        var cover = true;
+        for s in syms {
+            if freq[s] > 0 && prev_len[s] == 0 { cover = false; break; }
+        }
+        if cover {
+            var tcsize = if l.nstreams == 4 { 6 } else { 0 };
+            for i in l.nstreams {
+                var nb = 0;
+                for f, s in hist[(i << 8)..(i << 8) + syms] { nb += f * (prev_len[s] as i64); }
+                l.bytes[i] = (nb + 8) >> 3;
+                tcsize += l.bytes[i];
+            }
+            let big = max(n, tcsize);
+            let tlh = if l.nstreams == 1 || big < 1024 { 3 } else if big < 16384 { 4 } else { 5 };
+            if tlh + tcsize < l.size {
+                l.kind = ZSTD_TREELESS;
+                l.lh = tlh;
+                l.csize = tcsize;
+                l.size = tlh + tcsize;
+                l.ndesc = 0;
+                l.len[..syms].move_from(prev_len[..syms]);
+                l.code[..syms].move_from(prev_code[..syms]);
+                if fast_reuse { return; }
+            }
+        }
+    }
+
     var h = Huff { .. };
     huff_lengths(freq, h, ZSTD_HUFF_BITS);
-    let syms = top + 1;
     var maxbits = 0;
     var count: i64[16] = [0; 16];
+    var new_len: u8[256] = [0; 256];
+    var new_code: u16[256] = [0; 256];
     for s in syms {
-        l.len[s] = h.len[s];
+        new_len[s] = h.len[s];
         count[h.len[s]]++;
         maxbits = max(maxbits, h.len[s]);
     }
@@ -128,19 +160,21 @@ fn plan_literals(lits: const u8[:], l: ZstdLits&) {
         b--;
     }
     for s in syms {
-        let n = l.len[s];
-        l.code[s] = next[n] as! u16;
-        next[n]++;
+        let nl_b = new_len[s];
+        new_code[s] = next[nl_b] as! u16;
+        next[nl_b]++;
     }
-    guard plan_huff_desc(l, top, maxbits) else { return; }
+    var cand = ZstdLits { n: n, nstreams: l.nstreams, .. };
+    cand.len[..syms].move_from(new_len[..syms]);
+    guard plan_huff_desc(cand, top, maxbits) else { return; }
 
-    var csize = l.ndesc + (if l.nstreams == 4 { 6 } else { 0 });
+    var csize = cand.ndesc + (if l.nstreams == 4 { 6 } else { 0 });
     for i in l.nstreams {
         var nb = 0;
-        for f, s in hist[(i << 8)..(i << 8) + syms] { nb += f * l.len[s] as i64; }
+        for f, s in hist[(i << 8)..(i << 8) + syms] { nb += f * new_len[s] as i64; }
         // The closing 1 bit, then the byte's padding.
-        l.bytes[i] = (nb + 8) >> 3;
-        csize += l.bytes[i];
+        cand.bytes[i] = (nb + 8) >> 3;
+        csize += cand.bytes[i];
     }
     let big = max(n, csize);
     let lh = if l.nstreams == 1 || big < 1024 { 3 } else if big < 16384 { 4 } else { 5 };
@@ -149,6 +183,11 @@ fn plan_literals(lits: const u8[:], l: ZstdLits&) {
         l.lh = lh;
         l.csize = csize;
         l.size = lh + csize;
+        l.ndesc = cand.ndesc;
+        l.desc[..cand.ndesc].move_from(cand.desc[..cand.ndesc]);
+        l.len[..syms].move_from(new_len[..syms]);
+        l.code[..syms].move_from(new_code[..syms]);
+        for i in l.nstreams { l.bytes[i] = cand.bytes[i]; }
     }
 }
 
@@ -231,7 +270,7 @@ fn put_weights_fse(w: const u8[:], b: Bits&) -> bool {
 
 // Writes the literals l planned.
 fn put_literals(out: u8[>..]&, lits: const u8[:], l: ZstdLits&) {
-    if l.kind == ZSTD_COMPRESSED {
+    if l.kind == ZSTD_COMPRESSED || l.kind == ZSTD_TREELESS {
         put_huff_literals(out, lits, l);
         return;
     }
@@ -257,9 +296,9 @@ fn put_literals(out: u8[>..]&, lits: const u8[:], l: ZstdLits&) {
 fn put_huff_literals(out: u8[>..]&, lits: const u8[:], l: ZstdLits&) {
     let bits = if l.lh == 3 { 10 } else if l.lh == 4 { 14 } else { 18 };
     let format = if l.lh > 3 { l.lh - 2 } else if l.nstreams == 4 { 1 } else { 0 };
-    let h = ZSTD_COMPRESSED | format << 2 | l.n << 4 | l.csize << (4 + bits);
+    let h = l.kind | format << 2 | l.n << 4 | l.csize << (4 + bits);
     for i in l.lh { out.push((h >> (8 * i)) as! u8); }
-    out.append(l.desc[..l.ndesc]);
+    if l.ndesc > 0 { out.append(l.desc[..l.ndesc]); }
     if l.nstreams == 4 {
         for i in 3 { put_le16(out, l.bytes[i] as! u16); }
     }

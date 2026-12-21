@@ -35,11 +35,11 @@ else
 fi
 if [[ -n "${WTIME_AOT:-}" ]]; then
     wtime_bin="$WTIME_AOT"
-elif [[ -x "$HOME/.local/opt/wtime-v0.18.21/wtime-aot" ]]; then
-    wtime_bin="$HOME/.local/opt/wtime-v0.18.21/wtime-aot"
+elif [[ -x "$HOME/.local/opt/wtime-v0.18.27/wtime-aot" ]]; then
+    wtime_bin="$HOME/.local/opt/wtime-v0.18.27/wtime-aot"
 else
-    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.21/wtime-aot-v0.18.21-x86_64-unknown-linux-gnu.tar.gz" \
-        757a72cb681f0adce8c250e70b7261c846803252e5706c0df805ec17ee0b5c26
+    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.27/wtime-aot-v0.18.27-x86_64-unknown-linux-gnu.tar.gz" \
+        6337a7ea40b8da4477c5f42514715c0cfaba51b3f3486d19f4056c9f7c74bf9b
     wtime_bin="$stage/wtime-aot"
 fi
 

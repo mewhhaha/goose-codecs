@@ -26,7 +26,7 @@ let IS_DONE: u8 = 11;        // the last block ended
 let IS_FAILED: u8 = 12;
 
 // Two-level Huffman lookup table:
-// Primary table has 1024 entries (10-bit root):
+// Primary table has 512 entries (9-bit root):
 //   0                       => invalid code
 //   bit 31 == 1             => subtable: (1<<31) | (sub_base << 8) | sub_mask
 //   bit 31 == 0             => direct entry (same packed layout as subtable u32):
@@ -39,9 +39,10 @@ let IS_FAILED: u8 = 12;
 //     mode 2 (dist):
 //       valid (0..29):    (sym<<23) | (base<<8) | (extra<<4) | len
 //       invalid (30..):   (1<<29) | (30<<23) | len
-let HUFF_ROOT_BITS: i64 = 10;
-let HUFF_ROOT_SIZE: i64 = 1024;
-let HUFF_ROOT_MASK: u64 = 1023;
+let HUFF_ROOT_BITS: i64 = 9;
+let HUFF_ROOT_SIZE: i64 = 512;
+let HUFF_ROOT_MASK: u64 = 511;
+let HUFF_SUB_CAP: i64 = 384;
 let HUFF_SUB_BIT: u32 = 0x80000000;
 let HUFF_KIND_MASK: u32 = 0xE0000000;
 let HUFF_BAD_SYM: u32 = 0x20000000;
@@ -51,12 +52,12 @@ let HUFF_LEN_BITS: u32 = 0x60000000;
 struct HuffCode {
     count: i16[16],
     symbol: i16[288],
-    table: u32[1024],
-    sub: u32[592],
+    table: u32[512],
+    sub: u32[384],
     min: i64,                   // the bits a symbol is decoded from at least (see IS_LEN)
 }
 
-inline fn huff_code() -> HuffCode { HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 1024], sub: [0; 592], min: 0 } }
+inline fn huff_code() -> HuffCode { HuffCode { count: [0; 16], symbol: [0; 288], table: [0; 512], sub: [0; 384], min: 0 } }
 
 inline fn huff_pack(sym: i64, l: i64, mode: i64) -> u32 {
     if mode == 1 {
@@ -144,7 +145,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:], mode: i64 = 0) -> bool {
     }
     var offs: i64[16] = [0; 16];
     for len in 1..15 { offs[len + 1] = offs[len] + h.count[len]; }
-    var sub_max: u8[1024] = [0; 1024];
+    var sub_max: u8[512] = [0; 512];
     var long_syms: u16[288] = [0; 288];
     var long_codes: u16[288] = [0; 288];
     var long_lens: u8[288] = [0; 288];
@@ -182,7 +183,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:], mode: i64 = 0) -> bool {
             let sb = sub_max[pfx] as i64;
             if sb != 0 {
                 let ssize = 1 << sb;
-                if sub_pos + ssize > 592 { return false; }
+                if sub_pos + ssize > HUFF_SUB_CAP { return false; }
                 h.table[pfx] = HUFF_SUB_BIT | ((sub_pos as! u32) << 8) | ((ssize - 1) as! u32);
                 for k in ssize { h.sub[sub_pos + k] = 0; }
                 sub_pos += ssize;
@@ -195,7 +196,7 @@ fn huff_build(h: HuffCode&, lengths: const u8[:], mode: i64 = 0) -> bool {
             let pfx = reverse_bits(c >> (l - HUFF_ROOT_BITS), HUFF_ROOT_BITS);
             let te = h.table[pfx];
             let sub_base = ((te >> 8) & 0x7fff) as i64;
-            let ssize = ((te & 63) as i64) + 1;
+            let ssize = ((te & 127) as i64) + 1;
             let sl = l - HUFF_ROOT_BITS;
             let rem = reverse_bits(c & ((1 << sl) - 1), sl);
             let entry = huff_pack(sym, l, mode);
@@ -249,6 +250,239 @@ let FIXED_LIT: HuffCode = fixed_lit_code();
 
 // The history a distance may reach back into.
 inline fn inflate_history(d: const Inflate&) -> i64 { min(d.max_distance, if d.full { INFLATE_WINDOW } else { d.wpos }) }
+
+// Top-level direct-to-output fast inflate loop: writes directly into caller's
+// `out[op..]` when `d.rpos == d.wpos` all the way to `out.len`, eliminating
+// the 32 KiB d.window double-copy and trailing-258-byte slow-path fallback.
+fn inflate_fast_out(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt: i64&, h: const HuffCode&, out: u8[:], op: i64&) -> bool {
+    let fixed = d.fixed_dist;
+    let max_dist = d.max_distance;
+    let is_full = d.full;
+    let n_in = input.len;
+    let dlen = out.len;
+    let in_limit = n_in - 16;
+    let start_op = op;
+    let wpos0 = d.wpos;
+    var p = ip;
+    var bb = bitbuf;
+    var bc = bitcnt;
+    if bc == 0 { bb = 0; }
+    else if bc < 64 { bb &= ((1 as u64) << (bc as u64)) - 1; }
+    var cur_op = start_op;
+    var ok = true;
+
+    while p <= in_limit && cur_op < dlen {
+        if bc < 32 {
+            bb |= binary::u64le(input, p) << (bc as u64);
+            p += (63 - bc) >> 3;
+            bc |= 56;
+        }
+        var e = h.table[(bb & HUFF_ROOT_MASK) as i64];
+        if (e & HUFF_KIND_MASK) == 0 {
+            if e == 0 { ok = false; break; }
+            let l0 = (e & 15) as i64;
+            bb >>= (l0 as u64);
+            bc -= l0;
+            out[cur_op] = (e >> 8) as! u8;
+            cur_op += 1;
+            if cur_op >= dlen { continue; }
+            e = h.table[(bb & HUFF_ROOT_MASK) as i64];
+            if (e & HUFF_KIND_MASK) == 0 {
+                if e == 0 { ok = false; break; }
+                let l1 = (e & 15) as i64;
+                bb >>= (l1 as u64);
+                bc -= l1;
+                out[cur_op] = (e >> 8) as! u8;
+                cur_op += 1;
+                if cur_op >= dlen || bc < 20 { continue; }
+                e = h.table[(bb & HUFF_ROOT_MASK) as i64];
+                if (e & HUFF_KIND_MASK) == 0 {
+                    if e == 0 { ok = false; break; }
+                    let l2 = (e & 15) as i64;
+                    bb >>= (l2 as u64);
+                    bc -= l2;
+                    out[cur_op] = (e >> 8) as! u8;
+                    cur_op += 1;
+                    continue;
+                }
+                if bc < 20 { continue; }
+            }
+        }
+        if (e & HUFF_SUB_BIT) != 0 {
+            e = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 9) & ((e & 127) as u64)) as i64)];
+            if e == 0 { ok = false; break; }
+            if (e & HUFF_KIND_MASK) == 0 {
+                let l = (e & 15) as i64;
+                bb >>= (l as u64);
+                bc -= l;
+                out[cur_op] = (e >> 8) as! u8;
+                cur_op += 1;
+                continue;
+            }
+        }
+        let kind = e & HUFF_LEN_BITS;
+        let len = (e & 15) as i64;
+        bb >>= (len as u64);
+        bc -= len;
+        if kind == HUFF_EOB_BIT {
+            d.state = IS_BLOCK;
+            break;
+        }
+        if kind != HUFF_LEN_BITS { ok = false; break; }
+        var length = ((e >> 8) & 511) as i64;
+        let le = ((e >> 4) & 15) as i64;
+        if le != 0 {
+            length += (bb & (((1 as u64) << (le as u64)) - 1)) as! i64;
+            bb >>= (le as u64);
+            bc -= le;
+        }
+        if bc < 30 {
+            bb |= binary::u64le(input, p) << (bc as u64);
+            p += (63 - bc) >> 3;
+            bc |= 56;
+        }
+        var dist: i64 = 0;
+        if fixed {
+            let dsym = REV5[(bb & 31) as i64] as i64;
+            bb >>= 5;
+            bc -= 5;
+            if dsym >= 30 { ok = false; break; }
+            let xe = DIST_EXTRA[dsym] as i64;
+            dist = (DIST_BASE[dsym] as i64) + (if xe != 0 {
+                let v = (bb & (((1 as u64) << (xe as u64)) - 1)) as! i64;
+                bb >>= (xe as u64);
+                bc -= xe;
+                v
+            } else { 0 });
+        } else {
+            var de = d.distcode.table[(bb & HUFF_ROOT_MASK) as i64];
+            if (de & HUFF_SUB_BIT) != 0 {
+                de = d.distcode.sub[(((de >> 8) & 0x7fff) as i64) + (((bb >> 9) & ((de & 127) as u64)) as i64)];
+            }
+            if de == 0 || (de & HUFF_BAD_SYM) != 0 { ok = false; break; }
+            let dlen_b = (de & 15) as i64;
+            bb >>= (dlen_b as u64);
+            bc -= dlen_b;
+            let xe = ((de >> 4) & 15) as i64;
+            dist = ((de >> 8) & 0x7fff) as i64;
+            if xe != 0 {
+                dist += (bb & (((1 as u64) << (xe as u64)) - 1)) as! i64;
+                bb >>= (xe as u64);
+                bc -= xe;
+            }
+        }
+        let wrote_now = cur_op - start_op;
+        let avail = min(max_dist, if is_full { INFLATE_WINDOW } else { wpos0 + wrote_now });
+        if dist > avail { ok = false; break; }
+        let take_len = min(length, dlen - cur_op);
+        if dist <= wrote_now {
+            if dist >= 8 && take_len <= 16 && cur_op + 16 <= dlen {
+                let src = cur_op - dist;
+                out[cur_op..cur_op + 8].move_from(out[src..src + 8]);
+                if take_len > 8 {
+                    out[cur_op + 8..cur_op + 16].move_from(out[src + 8..src + 16]);
+                }
+            } else if dist >= take_len {
+                let src = cur_op - dist;
+                if take_len == 8 {
+                    out[cur_op..cur_op + 8].move_from(out[src..src + 8]);
+                } else if take_len < 8 {
+                    var k: i64 = 0;
+                    while k < take_len { out[cur_op + k] = out[src + k]; k += 1; }
+                } else {
+                    out[cur_op..cur_op + take_len].move_from(out[src..src + take_len]);
+                }
+            } else if dist == 1 {
+                let b = out[cur_op - 1];
+                let seed = min(take_len, 16);
+                var k: i64 = 0;
+                while k < seed { out[cur_op + k] = b; k += 1; }
+                var have = seed;
+                while have < take_len {
+                    let step = min(have, take_len - have);
+                    out[cur_op + have..cur_op + have + step].move_from(out[cur_op..cur_op + step]);
+                    have += step;
+                }
+            } else {
+                out[cur_op..cur_op + dist].move_from(out[cur_op - dist..cur_op]);
+                var have = dist;
+                while have < take_len {
+                    let step = min(have, take_len - have);
+                    out[cur_op + have..cur_op + have + step].move_from(out[cur_op..cur_op + step]);
+                    have += step;
+                }
+            }
+        } else {
+            let hist_dist = dist - wrote_now;
+            let from_hist = min(take_len, hist_dist);
+            var hsrc = wpos0 - hist_dist;
+            if hsrc < 0 { hsrc += INFLATE_WINDOW; }
+            let htail = INFLATE_WINDOW - hsrc;
+            if htail >= from_hist {
+                out[cur_op..cur_op + from_hist].move_from(d.window[hsrc..hsrc + from_hist]);
+            } else {
+                out[cur_op..cur_op + htail].move_from(d.window[hsrc..INFLATE_WINDOW]);
+                out[cur_op + htail..cur_op + from_hist].move_from(d.window[..from_hist - htail]);
+            }
+            var have = from_hist;
+            var s2 = start_op;
+            while have < take_len {
+                let step = min(take_len - have, cur_op + have - s2);
+                out[cur_op + have..cur_op + have + step].move_from(out[s2..s2 + step]);
+                have += step;
+                s2 += step;
+            }
+        }
+        cur_op += take_len;
+        if take_len < length {
+            d.length = length - take_len;
+            d.dist = dist;
+            d.state = IS_MATCH;
+            break;
+        }
+    }
+
+    while bc >= 8 && p > 0 {
+        p -= 1;
+        bc -= 8;
+    }
+    bb &= ((1 as u64) << (bc as u64)) - 1;
+    let wrote = cur_op - start_op;
+    // Retain trailing 32 KiB in d.window unless the final block just ended.
+    if wrote > 0 && !(d.last && d.state == IS_BLOCK) {
+        if wrote >= INFLATE_WINDOW {
+            d.window[..INFLATE_WINDOW].move_from(out[cur_op - INFLATE_WINDOW..cur_op]);
+            d.wpos = 0;
+            d.rpos = 0;
+            d.full = true;
+        } else {
+            let first = min(wrote, INFLATE_WINDOW - wpos0);
+            d.window[wpos0..wpos0 + first].move_from(out[start_op..start_op + first]);
+            if first < wrote {
+                let rem = wrote - first;
+                d.window[..rem].move_from(out[start_op + first..cur_op]);
+                d.wpos = rem;
+                d.rpos = rem;
+                d.full = true;
+            } else {
+                let nw = wpos0 + first;
+                if nw == INFLATE_WINDOW {
+                    d.wpos = 0;
+                    d.rpos = 0;
+                    d.full = true;
+                } else {
+                    d.wpos = nw;
+                    d.rpos = nw;
+                }
+            }
+        }
+    }
+    op = cur_op;
+    ip = p;
+    bitbuf = bb;
+    bitcnt = bc;
+    return ok;
+}
 
 // Top-level fast inflate loop: all bitbuffer/cursor variables live in CPU registers.
 // Uses 10-bit 2-level LUT + 64-bit branchless refill + 2x literal fast path.
@@ -307,7 +541,7 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
             }
         }
         if (e & HUFF_SUB_BIT) != 0 {
-            e = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((e & 63) as u64)) as i64)];
+            e = h.sub[(((e >> 8) & 0x7fff) as i64) + (((bb >> 9) & ((e & 127) as u64)) as i64)];
             if e == 0 { ok = false; break; }
             if (e & HUFF_KIND_MASK) == 0 {
                 let l = (e & 15) as i64;
@@ -355,7 +589,7 @@ fn inflate_fast(d: Inflate&, input: const u8[:], ip: i64&, bitbuf: u64&, bitcnt:
         } else {
             var de = d.distcode.table[(bb & HUFF_ROOT_MASK) as i64];
             if (de & HUFF_SUB_BIT) != 0 {
-                de = d.distcode.sub[(((de >> 8) & 0x7fff) as i64) + (((bb >> 10) & ((de & 63) as u64)) as i64)];
+                de = d.distcode.sub[(((de >> 8) & 0x7fff) as i64) + (((bb >> 9) & ((de & 127) as u64)) as i64)];
             }
             if de == 0 || (de & HUFF_BAD_SYM) != 0 { ok = false; break; }
             let dlen = (de & 15) as i64;
@@ -560,28 +794,30 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
             if bitcnt == 0 && d.rpos == d.wpos && op < out.len && ip < n_in {
                 let n = min(d.stored_left, min(out.len - op, n_in - ip));
                 out[op..op + n].move_from(input[ip..ip + n]);
-                if n >= INFLATE_WINDOW {
-                    d.window[..INFLATE_WINDOW].move_from(input[ip + n - INFLATE_WINDOW..ip + n]);
-                    d.wpos = 0;
-                    d.rpos = 0;
-                    d.full = true;
-                } else {
-                    let first = min(n, INFLATE_WINDOW - d.wpos);
-                    d.window[d.wpos..d.wpos + first].move_from(input[ip..ip + first]);
-                    if first < n {
-                        let rem = n - first;
-                        d.window[..rem].move_from(input[ip + first..ip + n]);
-                        d.wpos = rem;
-                        d.rpos = rem;
+                if !(d.last && n == d.stored_left) {
+                    if n >= INFLATE_WINDOW {
+                        d.window[..INFLATE_WINDOW].move_from(input[ip + n - INFLATE_WINDOW..ip + n]);
+                        d.wpos = 0;
+                        d.rpos = 0;
                         d.full = true;
                     } else {
-                        d.wpos += first;
-                        if d.wpos == INFLATE_WINDOW {
-                            d.wpos = 0;
-                            d.rpos = 0;
+                        let first = min(n, INFLATE_WINDOW - d.wpos);
+                        d.window[d.wpos..d.wpos + first].move_from(input[ip..ip + first]);
+                        if first < n {
+                            let rem = n - first;
+                            d.window[..rem].move_from(input[ip + first..ip + n]);
+                            d.wpos = rem;
+                            d.rpos = rem;
                             d.full = true;
                         } else {
-                            d.rpos = d.wpos;
+                            d.wpos += first;
+                            if d.wpos == INFLATE_WINDOW {
+                                d.wpos = 0;
+                                d.rpos = 0;
+                                d.full = true;
+                            } else {
+                                d.rpos = d.wpos;
+                            }
                         }
                     }
                 }
@@ -668,6 +904,17 @@ fn inflate_read(d: Inflate&, input: const u8[:], out: u8[:]) -> i64, i64, i64 {
             if !huff_build(d.distcode, d.lengths[d.nlen..d.nlen + d.ndist], 2) { fail(ERR_DATA); break; }
             d.state = IS_LEN;
         } else if s == IS_LEN {
+            if d.rpos < d.wpos {
+                drain();
+                if d.rpos < d.wpos { break; }
+            }
+            if ip + 16 <= n_in && op < out.len {
+                let ok = if d.fixed_dist { inflate_fast_out(d, input, ip, bitbuf, bitcnt, FIXED_LIT, out, op) }
+                         else { inflate_fast_out(d, input, ip, bitbuf, bitcnt, d.lencode, out, op) };
+                if !ok { fail(ERR_DATA); break; }
+                if op == out.len && d.state != IS_BLOCK { break; }
+                continue;
+            }
             if d.wpos == INFLATE_WINDOW {
                 drain();
                 if d.wpos == INFLATE_WINDOW { break; }

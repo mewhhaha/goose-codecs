@@ -234,16 +234,9 @@ inline fn hash_zstd32(v: u32) -> i64 {
     return (((v * 0x1e35a7bd) >> (32 - ZSTD_FAST_LOG)) % ZSTD_HASH_SIZE) as! i64;
 }
 
-// Fast single-table matcher (levels 1-2): avoids binary::u32le/u64le slice
-// pack/unpack overhead via inline byte loads; adaptive skip step accelerates
-// past incompressible blocks.
-inline fn load32_fast(win: const u8[:], p: i64) -> u32 {
-    return (win[p] as u32)
-        | ((win[p + 1] as u32) << 8)
-        | ((win[p + 2] as u32) << 16)
-        | ((win[p + 3] as u32) << 24);
-}
-
+// Fast single-table matcher (levels 1-2): probes one position per adaptive
+// step (matching libzstd ZSTD_fast's single-probe inner loop) with a single
+// 64-bit load for both the current prefix and repeat-offset lookahead.
 fn match_zstd_fast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64, end: i64) -> i64 {
     let head = e.head[..ZSTD_HASH_SIZE];
     let win = e.win[..end];
@@ -256,40 +249,23 @@ fn match_zstd_fast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64,
     let base = e.base;
     while ip + 1 < limit {
         let here = (base + ip) as! u32;
-        let b0 = win[ip] as u32;
-        let b1 = win[ip + 1] as u32;
-        let b2 = win[ip + 2] as u32;
-        let b3 = win[ip + 3] as u32;
-        let v0 = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        let w0 = load64(win, ip);
+        let v0 = w0 as! u32;
         let h0 = hash_zstd32(v0);
         let c0 = head[h0];
         head[h0] = here;
-        var p = ip + 2;
+        var p = ip + 1;
         var d = off1;
-        let b4 = win[ip + 4] as u32;
-        if d <= p && win[p - d] == (b2 as! u8) && win[p + 1 - d] == (b3 as! u8)
-            && win[p + 2 - d] == (b4 as! u8) && win[p + 3 - d] == win[ip + 5] {
-            if p - 1 - d >= 0 && win[p - 1] == win[p - 1 - d] { p--; }
+        if d <= p && load32(win, p - d) == ((w0 >> 8) as! u32) {
+            // Repeat offset hit at ip + 1
         } else {
             p = ip;
             d = (here - c0) as i64;
-            if !(d >= 1 && d < ZSTD_HIST && d <= p
-                && win[p - d] == (b0 as! u8) && win[p + 1 - d] == (b1 as! u8)
-                && win[p + 2 - d] == (b2 as! u8) && win[p + 3 - d] == (b3 as! u8)) {
-                let v1 = b1 | (b2 << 8) | (b3 << 16) | (b4 << 24);
-                let h1 = hash_zstd32(v1);
-                let c1 = head[h1];
-                head[h1] = here + 1;
-                p = ip + 1;
-                d = ((here + 1) - c1) as i64;
-                if !(d >= 1 && d < ZSTD_HIST && d <= p
-                    && win[p - d] == (b1 as! u8) && win[p + 1 - d] == (b2 as! u8)
-                    && win[p + 2 - d] == (b3 as! u8) && win[p + 3 - d] == (b4 as! u8)) {
-                    let gap = ip - anchor;
-                    ip += (gap >> ZSTD_SKIP_LOG) + 2;
-                    if e.nseq == 0 && gap >= 512 { ip += gap >> 4; }
-                    continue;
-                }
+            if !(d >= 1 && d < ZSTD_HIST && d <= p && load32(win, p - d) == v0) {
+                let gap = ip - anchor;
+                ip += (gap >> ZSTD_SKIP_LOG) + 1;
+                if e.nseq == 0 && gap >= 2048 { ip += gap >> 3; }
+                continue;
             }
             while p > anchor && p - d > 0 && win[p - 1] == win[p - 1 - d] { p--; }
             off2 = off1;
@@ -301,14 +277,13 @@ fn match_zstd_fast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64,
         anchor = ip;
         guard e.nseq < ZSTD_SEQ_MAX else { break; }
         guard ip <= limit else { continue; }
-        head[hash_zstd32(load32_fast(win, ip - 2))] = (base + ip - 2) as! u32;
-        while ip <= limit && off2 <= ip && win[ip - off2] == win[ip]
-            && load32_fast(win, ip - off2) == load32_fast(win, ip) {
+        head[hash_zstd32(load32(win, ip - 2))] = (base + ip - 2) as! u32;
+        while ip <= limit && off2 <= ip && load32(win, ip - off2) == load32(win, ip) {
             let n = 4 + zstd_match_len(win, ip - off2 + 4, ip + 4, end - ip - 4);
             let t = off2;
             off2 = off1;
             off1 = t;
-            head[hash_zstd32(load32_fast(win, ip))] = (base + ip) as! u32;
+            head[hash_zstd32(load32(win, ip))] = (base + ip) as! u32;
             zstd_seq(e, seqs, lits, ip, 0, off1, n);
             ip += n;
             anchor = ip;
@@ -339,6 +314,10 @@ inline fn hash_long(v: u64) -> i64 {
 // match_zstd_fast does.
 fn match_zstd_dfast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64, end: i64) -> i64 {
     // A position is probed only with 8 bytes after it, which the hashes read.
+    let head = e.head[..ZSTD_HASH_SIZE];
+    let long = e.long[..ZSTD_LONG_SIZE];
+    let win = e.win[..end];
+    let base = e.base;
     let limit = end - 8;
     var anchor = start;
     var ip = start;
@@ -350,9 +329,9 @@ fn match_zstd_dfast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64
         var ip1 = ip + 1;
         // One little-endian probe supplies both hashes, the prefix,
         // and the four-byte repeat check one byte ahead.
-        var current = load64(e.win, ip);
+        var current = load64(win, ip);
         var hl0 = hash_long(current);
-        var cl0 = e.long[hl0];
+        var cl0 = long[hl0];
         var hl1 = 0;
         // The match: where it starts, its distance, and its length, with p
         // left at -1 if the search reaches the block's end first.
@@ -361,37 +340,37 @@ fn match_zstd_dfast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64
         var len = 0;
         var rep = false;
         while ip1 <= limit {
-            let here = (e.base + ip) as! u32;
+            let here = (base + ip) as! u32;
             let hs0 = hash_short(current);
-            let cs0 = e.head[hs0];
-            e.long[hl0] = here;
-            e.head[hs0] = here;
-            if off1 <= ip + 1 && load32(e.win, ip + 1 - off1) == ((current >> 8) as! u32) {
+            let cs0 = head[hs0];
+            long[hl0] = here;
+            head[hs0] = here;
+            if off1 <= ip + 1 && load32(win, ip + 1 - off1) == ((current >> 8) as! u32) {
                 p = ip + 1;
                 d = off1;
-                len = 4 + zstd_match_len(e.win,p - d + 4, p + 4, end - p - 4);
+                len = 4 + zstd_match_len(win, p - d + 4, p + 4, end - p - 4);
                 rep = true;
                 break;
             }
-            let following = load64(e.win, ip1);
+            let following = load64(win, ip1);
             hl1 = hash_long(following);
             let dl = (here - cl0) as i64;
-            if dl >= 1 && dl < ZSTD_HIST && dl <= ip && load64(e.win, ip - dl) == current {
+            if dl >= 1 && dl < ZSTD_HIST && dl <= ip && load64(win, ip - dl) == current {
                 p = ip;
                 d = dl;
-                len = 8 + zstd_match_len(e.win,p - d + 8, p + 8, end - p - 8);
+                len = 8 + zstd_match_len(win, p - d + 8, p + 8, end - p - 8);
                 break;
             }
-            let cl1 = e.long[hl1];
+            let cl1 = long[hl1];
             let ds = (here - cs0) as i64;
-            if ds >= 1 && ds < ZSTD_HIST && ds <= ip && load32(e.win, ip - ds) == (current as! u32) {
+            if ds >= 1 && ds < ZSTD_HIST && ds <= ip && load32(win, ip - ds) == (current as! u32) {
                 p = ip;
                 d = ds;
-                len = 4 + zstd_match_len(e.win,p - d + 4, p + 4, end - p - 4);
-                let d1 = ((e.base + ip1) as! u32 - cl1) as i64;
+                len = 4 + zstd_match_len(win, p - d + 4, p + 4, end - p - 4);
+                let d1 = ((base + ip1) as! u32 - cl1) as i64;
                 if d1 >= 1 && d1 < ZSTD_HIST && d1 <= ip1 &&
-                   load64(e.win, ip1 - d1) == following {
-                    let n = 8 + zstd_match_len(e.win,ip1 - d1 + 8, ip1 + 8, end - ip1 - 8);
+                   load64(win, ip1 - d1) == following {
+                    let n = 8 + zstd_match_len(win, ip1 - d1 + 8, ip1 + 8, end - ip1 - 8);
                     if n > len {
                         p = ip1;
                         d = d1;
@@ -413,7 +392,7 @@ fn match_zstd_dfast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64
         guard p >= 0 else { break; }
         let probe = ip;
         if !rep {
-            while p > anchor && p - d > 0 && e.win[p - 1] == e.win[p - 1 - d] {
+            while p > anchor && p - d > 0 && win[p - 1] == win[p - 1 - d] {
                 p--;
                 len++;
             }
@@ -421,26 +400,26 @@ fn match_zstd_dfast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64
             off1 = d;
             // ip1 is inside the match only while the step is under the
             // shortest match.
-            if step < 4 { e.long[hl1] = (e.base + ip1) as! u32; }
+            if step < 4 { long[hl1] = (base + ip1) as! u32; }
         }
         zstd_seq(e, seqs, lits, anchor, p - anchor, d, len);
         ip = p + len;
         anchor = ip;
         guard e.nseq < ZSTD_SEQ_MAX else { break; }
         guard ip <= limit else { continue; }
-        let v2 = load64(e.win, probe + 2);
-        e.long[hash_long(v2)] = (e.base + probe + 2) as! u32;
-        e.head[hash_short(v2)] = (e.base + probe + 2) as! u32;
-        e.long[hash_long(load64(e.win, ip - 2))] = (e.base + ip - 2) as! u32;
-        e.head[hash_short(load64(e.win, ip - 1))] = (e.base + ip - 1) as! u32;
-        while ip <= limit && off2 <= ip && load32(e.win, ip - off2) == load32(e.win, ip) {
-            let n = 4 + zstd_match_len(e.win,ip - off2 + 4, ip + 4, end - ip - 4);
+        let v2 = load64(win, probe + 2);
+        long[hash_long(v2)] = (base + probe + 2) as! u32;
+        head[hash_short(v2)] = (base + probe + 2) as! u32;
+        long[hash_long(load64(win, ip - 2))] = (base + ip - 2) as! u32;
+        head[hash_short(load64(win, ip - 1))] = (base + ip - 1) as! u32;
+        while ip <= limit && off2 <= ip && load32(win, ip - off2) == load32(win, ip) {
+            let n = 4 + zstd_match_len(win, ip - off2 + 4, ip + 4, end - ip - 4);
             let t = off2;
             off2 = off1;
             off1 = t;
-            let v = load64(e.win, ip);
-            e.long[hash_long(v)] = (e.base + ip) as! u32;
-            e.head[hash_short(v)] = (e.base + ip) as! u32;
+            let v = load64(win, ip);
+            long[hash_long(v)] = (base + ip) as! u32;
+            head[hash_short(v)] = (base + ip) as! u32;
             zstd_seq(e, seqs, lits, ip, 0, off1, n);
             ip += n;
             anchor = ip;
@@ -737,7 +716,7 @@ fn plan_table(e: ZstdEncoder&, k: i64, count: const i64[:], first: i64, desc: Bi
             mode = FSE_RLE;
             norm[top] = 1;
         }
-    } else if e.level > 2 || total >= 64 {
+    } else if e.level > 2 || total >= 256 {
         // libzstd's FSE_optimalTableLog: fewer states for fewer codes, but
         // enough for each code to take one.
         let least = min(log2(total) + 1, log2(top) + 2);
@@ -800,25 +779,13 @@ inline fn ml_code(x: i64) -> i64 {
     return if x < 128 { ML_CODE[x] } else { log2_zstd(x) + 36 };
 }
 
-// The base-2 logarithm, rounded down, of x below 2^24.
+// The base-2 logarithm, rounded down, of x >= 0.
 inline fn log2_zstd(x: i64) -> i64 {
-    return if x >= 1 << 16 { 16 + LOG2[(x >> 16) & 255] }
-           else if x >= 256 { 8 + LOG2[(x >> 8) & 255] }
-           else { LOG2[x & 255] };
+    return (63 - clz((x | 1) as! u64)) as i64;
 }
 
 inline fn offset_code(v: i64) -> i64 {
-    let lo = LOG2[v & 255];
-    let hi = 8 + LOG2_HI[(v >> 8) & 1023];
-    return if v >= 256 { hi } else { lo };
-}
-
-let LOG2_HI = log2_hi_tab();
-
-fn log2_hi_tab() -> u8[1024] {
-    var t: u8[1024] = [0; 1024];
-    for i in 2..1024 { t[i] = t[i >> 1] + 1; }
-    return t;
+    return (63 - clz((v | 1) as! u64)) as i64;
 }
 
 // The predefined distributions (§3.1.1.3.2.2), where -1 is a probability

@@ -7,7 +7,7 @@ import binary;
 let STAGE = 512;
 
 inline fn log2(d: i64) -> i64 {
-    return if d >= 256 { 8 + LOG2[(d >> 8) & 255] } else { LOG2[d & 255] };
+    return if d <= 1 { 0 } else { (63 - clz(d as u64)) as i64 };
 }
 
 let LOG2 = log2_tab();
@@ -115,11 +115,21 @@ fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
     var v4 = x.v4;
     let dlen = data.len;
     var i: i64 = 0;
+    // Direct indexed 64-bit loads avoid per-lane subslice temporaries so
+    // v1..v4 remain pinned in registers across the entire loop.
     while i + 32 <= dlen {
-        let t1 = v1 + binary::u64le(data, i) * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
-        let t2 = v2 + binary::u64le(data, i + 8) * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
-        let t3 = v3 + binary::u64le(data, i + 16) * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
-        let t4 = v4 + binary::u64le(data, i + 24) * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
+        let k1 = (data[i] as u64) | ((data[i + 1] as u64) << 8) | ((data[i + 2] as u64) << 16) | ((data[i + 3] as u64) << 24)
+            | ((data[i + 4] as u64) << 32) | ((data[i + 5] as u64) << 40) | ((data[i + 6] as u64) << 48) | ((data[i + 7] as u64) << 56);
+        let t1 = v1 + k1 * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
+        let k2 = (data[i + 8] as u64) | ((data[i + 9] as u64) << 8) | ((data[i + 10] as u64) << 16) | ((data[i + 11] as u64) << 24)
+            | ((data[i + 12] as u64) << 32) | ((data[i + 13] as u64) << 40) | ((data[i + 14] as u64) << 48) | ((data[i + 15] as u64) << 56);
+        let t2 = v2 + k2 * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
+        let k3 = (data[i + 16] as u64) | ((data[i + 17] as u64) << 8) | ((data[i + 18] as u64) << 16) | ((data[i + 19] as u64) << 24)
+            | ((data[i + 20] as u64) << 32) | ((data[i + 21] as u64) << 40) | ((data[i + 22] as u64) << 48) | ((data[i + 23] as u64) << 56);
+        let t3 = v3 + k3 * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
+        let k4 = (data[i + 24] as u64) | ((data[i + 25] as u64) << 8) | ((data[i + 26] as u64) << 16) | ((data[i + 27] as u64) << 24)
+            | ((data[i + 28] as u64) << 32) | ((data[i + 29] as u64) << 40) | ((data[i + 30] as u64) << 48) | ((data[i + 31] as u64) << 56);
+        let t4 = v4 + k4 * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
         i += 32;
     }
     x.v1 = v1;

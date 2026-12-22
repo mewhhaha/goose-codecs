@@ -124,6 +124,7 @@ inline fn df_dist_code(dist: i64) -> i64 {
 // --- The writer ------------------------------------------------------------
 
 let DF_ZERO_U32: u32[4096] = [0; 4096];
+let DF_ZERO_U16: u16[286] = [0; 286];
 let DF_ZERO_U8: u8[32768] = [0; 32768];
 
 struct Deflate {
@@ -161,6 +162,12 @@ inline fn df_ensure_window(w: Deflate&) {
     }
 }
 
+inline fn df_ensure_tokens(w: Deflate&, need: i64) {
+    while w.tokens.len < need {
+        w.tokens.append(DF_ZERO_U32[..min(4096, 16384 - w.tokens.len)]);
+    }
+}
+
 inline fn df_ensure_bufs(w: Deflate&) {
     df_ensure_window(w);
     if w.head.len == 0 {
@@ -170,7 +177,7 @@ inline fn df_ensure_bufs(w: Deflate&) {
         for _ in 8 { w.prev.append(DF_ZERO_U32); }
     }
     if w.tokens.len == 0 {
-        for _ in 4 { w.tokens.append(DF_ZERO_U32); }
+        w.tokens.append(DF_ZERO_U32[..2048]);
     }
 }
 
@@ -263,8 +270,8 @@ fn deflate_reset(w: Deflate&) {
     w.match_available = false;
     w.total_in = 0;
     w.ntok = 0;
-    for k in 286 { w.lit_freq[k] = 0; }
-    for k in 30 { w.dist_freq[k] = 0; }
+    w.lit_freq[..].move_from(DF_ZERO_U16);
+    w.dist_freq[..].move_from(DF_ZERO_U16[..30]);
     w.head.clear();
     deflate_set_level(w, level);
     // As Go's Reset: reseed the preset dictionary if one was configured.
@@ -399,6 +406,7 @@ fn df_fill(w: Deflate&, input: const u8[:]) -> i64 {
 }
 
 fn df_lit(w: Deflate&, c: u8) {
+    if w.ntok >= w.tokens.len { df_ensure_tokens(w, min(16384, w.tokens.len * 2)); }
     w.tokens[w.ntok] = c;
     w.ntok++;
     w.lit_freq[c] += 1;
@@ -406,6 +414,7 @@ fn df_lit(w: Deflate&, c: u8) {
 }
 
 fn df_match(w: Deflate&, dist: i64, len: i64) {
+    if w.ntok >= w.tokens.len { df_ensure_tokens(w, min(16384, w.tokens.len * 2)); }
     w.tokens[w.ntok] = (1 << 31 | (dist - 1) << 8 | (len - 3)) as! u32;
     w.ntok++;
     w.lit_freq[257 + (DF_LEN_CODE[len - 3] as i64)] += 1;
@@ -415,7 +424,9 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
 
 // Fused single-pass greedy compressor for levels 1-3: computes each hash
 // once, checks the 11-bit tag before reading window bytes, walks each chain
-// at most once, and preserves bit-for-bit identical DEFLATE output.
+// at most once using packed u32 positions (base is a multiple of 32768 so
+// (entry & 0x7fff) indexes ptab directly without subtracting base), and
+// preserves bit-for-bit identical DEFLATE output.
 fn df_compress_greedy(w: Deflate&, out: u8[>..]&, flush: bool) {
     if w.lookahead == 0 { return; }
     let need = if flush { DF_MIN_MATCH } else { DF_MIN_LOOKAHEAD };
@@ -427,17 +438,17 @@ fn df_compress_greedy(w: Deflate&, out: u8[>..]&, flush: bool) {
     let win = w.window[..];
     let htab = w.head[..];
     let ptab = w.prev[..];
-    let toks = w.tokens[..];
+    var toks = w.tokens[..];
+    var tok_lim = min(DF_TOKENS, toks.len);
     let lfreq = w.lit_freq[..];
     let dfreq = w.dist_freq[..];
     assert(win.len == 65544 && htab.len == DF_HASH_SIZE && ptab.len == DF_WSIZE
-        && toks.len == 16384 && lfreq.len == 286 && dfreq.len == 30);
+        && lfreq.len == 286 && dfreq.len == 30);
     var pos = w.strstart;
     var lookahead = w.lookahead;
     var ntok = w.ntok;
     var block_bytes = w.block_bytes;
     var key: u32 = if lookahead >= 2 { ((win[pos] as u32) << 8) | (win[pos + 1] as u32) } else { 0 };
-    var key_valid = lookahead >= 2;
     loop {
         if lookahead < need {
             if !flush || lookahead == 0 { break; }
@@ -449,78 +460,91 @@ fn df_compress_greedy(w: Deflate&, out: u8[>..]&, flush: bool) {
                 block_bytes += 1;
                 pos += 1;
                 lookahead -= 1;
-                if ntok >= DF_TOKENS {
-                    w.strstart = pos;
-                    w.lookahead = lookahead;
-                    w.ntok = ntok;
-                    w.block_bytes = block_bytes;
-                    df_block(w, out, false);
-                    ntok = w.ntok;
-                    block_bytes = w.block_bytes;
+                if ntok >= tok_lim {
+                    if ntok >= DF_TOKENS {
+                        w.strstart = pos;
+                        w.lookahead = lookahead;
+                        w.ntok = ntok;
+                        w.block_bytes = block_bytes;
+                        df_block(w, out, false);
+                        ntok = w.ntok;
+                        block_bytes = w.block_bytes;
+                    } else {
+                        df_ensure_tokens(w, min(16384, toks.len * 2));
+                        toks = w.tokens[..];
+                        tok_lim = min(DF_TOKENS, toks.len);
+                    }
                 }
             }
             break;
         }
-        let b2 = win[pos + 2];
-        if !key_valid {
-            key = ((win[pos] as u32) << 16) | ((win[pos + 1] as u32) << 8) | (b2 as u32);
-            key_valid = true;
-        } else {
-            key = ((key << 8) | (b2 as u32)) & 0xffffff;
-        }
+        key = ((key << 8) | (win[pos + 2] as u32)) & 0xffffff;
         let hmul = key * 2654435761;
         let h = (hmul >> 17) as i64;
         let tag = (hmul << 15) & 0xffe00000;
         let old = htab[h];
         ptab[pos & (DF_WSIZE - 1)] = old;
         htab[h] = tag | ((pos + base) as! u32);
-        var entry = old;
-        var cur = ((entry & 0x1fffff) as i64) - base;
-        let limit = if pos > dist_lim { pos - dist_lim } else { 0 };
+        let min_pos = ((if pos > dist_lim { pos - dist_lim } else { 0 }) + base) as! u32;
         var best_len: i64 = 2;
         var best_match: i64 = 0;
-        if cur >= limit {
-            let b0 = ((key >> 16) & 0xff) as! u8;
-            let b1 = ((key >> 8) & 0xff) as! u8;
-            var bend = b2;
+        var entry = old;
+        if (entry & 0x1fffff) >= min_pos {
             var left = chain_lim;
             var maxlen: i64 = 0;
             var nice: i64 = 0;
+            var b0: u8 = 0;
+            var b1: u8 = 0;
+            var bend: u8 = 0;
+            var s0: u64 = 0;
             loop {
-                if (entry & 0xffe00000) == tag && win[cur + best_len] == bend && win[cur] == b0 && win[cur + 1] == b1 {
+                if (entry & 0xffe00000) == tag {
                     if maxlen == 0 {
                         maxlen = min(DF_MAX_MATCH, lookahead);
                         nice = min(nice_lim, lookahead);
+                        b0 = ((key >> 16) & 0xff) as! u8;
+                        b1 = ((key >> 8) & 0xff) as! u8;
+                        bend = (key & 0xff) as! u8;
+                        s0 = binary::u64le(win, pos);
                     }
-                    var len: i64 = 2;
-                    while len < maxlen && len < 8 && win[cur + len] == win[pos + len] { len += 1; }
-                    if len == 8 {
-                        var done = false;
-                        while len + 8 <= maxlen {
-                            let d8 = binary::u64le(win, cur + len) ^ binary::u64le(win, pos + len);
-                            if d8 != 0 {
-                                len += (ctz(d8) >> 3) as i64;
-                                done = true;
-                                break;
+                    let cur = ((entry & 0x1fffff) as i64) - base;
+                    if win[cur + best_len] == bend && win[cur] == b0 && win[cur + 1] == b1 {
+                        var len: i64 = 2;
+                        if maxlen >= 8 {
+                            let d0 = binary::u64le(win, cur) ^ s0;
+                            if d0 != 0 {
+                                len = (ctz(d0) >> 3) as i64;
+                            } else {
+                                len = 8;
+                                var done = false;
+                                while len + 8 <= maxlen {
+                                    let d8 = binary::u64le(win, cur + len) ^ binary::u64le(win, pos + len);
+                                    if d8 != 0 {
+                                        len += (ctz(d8) >> 3) as i64;
+                                        done = true;
+                                        break;
+                                    }
+                                    len += 8;
+                                }
+                                if !done {
+                                    while len < maxlen && win[cur + len] == win[pos + len] { len += 1; }
+                                }
                             }
-                            len += 8;
-                        }
-                        if !done {
+                        } else {
                             while len < maxlen && win[cur + len] == win[pos + len] { len += 1; }
                         }
-                    }
-                    if len > best_len {
-                        best_match = cur;
-                        best_len = len;
-                        if len >= nice { break; }
-                        if best_len < maxlen { bend = win[pos + best_len]; }
+                        if len > best_len {
+                            best_match = cur;
+                            best_len = len;
+                            if len >= nice { break; }
+                            if best_len < maxlen { bend = win[pos + best_len]; }
+                        }
                     }
                 }
                 left -= 1;
                 if left == 0 { break; }
-                entry = ptab[cur & (DF_WSIZE - 1)];
-                cur = ((entry & 0x1fffff) as i64) - base;
-                if cur < limit { break; }
+                entry = ptab[(entry & 0x7fff) as i64];
+                if (entry & 0x1fffff) < min_pos { break; }
             }
             if best_len > lookahead { best_len = lookahead; }
         }
@@ -546,7 +570,9 @@ fn df_compress_greedy(w: Deflate&, out: u8[>..]&, flush: bool) {
                 // key currently holds (win[pos-1], win[pos], win[pos+1]), so low 16 bits are (win[pos], win[pos+1])!
             } else {
                 pos += best_len;
-                key_valid = false;
+                if lookahead >= 2 {
+                    key = ((win[pos] as u32) << 8) | (win[pos + 1] as u32);
+                }
             }
         } else {
             let b0 = ((key >> 16) & 0xff) as! u8;
@@ -557,14 +583,20 @@ fn df_compress_greedy(w: Deflate&, out: u8[>..]&, flush: bool) {
             lookahead -= 1;
             pos += 1;
         }
-        if ntok >= DF_TOKENS {
-            w.strstart = pos;
-            w.lookahead = lookahead;
-            w.ntok = ntok;
-            w.block_bytes = block_bytes;
-            df_block(w, out, false);
-            ntok = w.ntok;
-            block_bytes = w.block_bytes;
+        if ntok >= tok_lim {
+            if ntok >= DF_TOKENS {
+                w.strstart = pos;
+                w.lookahead = lookahead;
+                w.ntok = ntok;
+                w.block_bytes = block_bytes;
+                df_block(w, out, false);
+                ntok = w.ntok;
+                block_bytes = w.block_bytes;
+            } else {
+                df_ensure_tokens(w, min(16384, toks.len * 2));
+                toks = w.tokens[..];
+                tok_lim = min(DF_TOKENS, toks.len);
+            }
         }
     }
     w.strstart = pos;
@@ -967,15 +999,20 @@ fn df_block(w: Deflate&, out: u8[>..]&, last: bool) {
     var ll: u8[286] = [0; 286];
     var dl: u8[30] = [0; 30];
     df_build_lengths(w.lit_freq, 15, ll);
-    df_build_lengths(w.dist_freq, 15, dl);
-    // No distances: still two codes, as zlib writes (an empty distance code
-    // is valid, but not every decoder takes it).
-    if dl[0] == 0 && dl[1] == 0 {
-        var any = false;
-        for k in 30 { if dl[k] != 0 { any = true; } }
-        if !any {
-            dl[0] = 1;
-            dl[1] = 1;
+    if w.ntok == w.block_bytes {
+        dl[0] = 1;
+        dl[1] = 1;
+    } else {
+        df_build_lengths(w.dist_freq, 15, dl);
+        // No distances: still two codes, as zlib writes (an empty distance code
+        // is valid, but not every decoder takes it).
+        if dl[0] == 0 && dl[1] == 0 {
+            var any = false;
+            for k in 30 { if dl[k] != 0 { any = true; } }
+            if !any {
+                dl[0] = 1;
+                dl[1] = 1;
+            }
         }
     }
     var hlit: i64 = 286;
@@ -1032,8 +1069,8 @@ fn df_block(w: Deflate&, out: u8[>..]&, last: bool) {
     w.block_start += w.block_bytes;
     w.block_bytes = 0;
     w.ntok = 0;
-    for k in 286 { w.lit_freq[k] = 0; }
-    for k in 30 { w.dist_freq[k] = 0; }
+    w.lit_freq[..].move_from(DF_ZERO_U16);
+    w.dist_freq[..].move_from(DF_ZERO_U16[..30]);
 }
 
 // --- Calls -----------------------------------------------------------------

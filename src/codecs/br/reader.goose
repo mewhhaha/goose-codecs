@@ -662,22 +662,50 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                 if dist <= at {
                     if dist >= n {
                         let sbase = at - dist;
-                        if n <= 8 {
+                        if n == 8 {
+                            dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
+                        } else if n > 8 && n <= 16 {
+                            dst[at..at + 8].move_from(dst[sbase..sbase + 8]);
+                            dst[at + n - 8..at + n].move_from(dst[sbase + n - 8..sbase + n]);
+                        } else if n == 4 {
+                            dst[at..at + 4].move_from(dst[sbase..sbase + 4]);
+                        } else if n > 4 && n < 8 {
+                            dst[at..at + 4].move_from(dst[sbase..sbase + 4]);
+                            dst[at + n - 4..at + n].move_from(dst[sbase + n - 4..sbase + n]);
+                        } else if n < 4 {
                             var k: i64 = 0;
                             while k < n { dst[at + k] = dst[sbase + k]; k += 1; }
+                        } else if n <= 32 {
+                            dst[at..at + 16].move_from(dst[sbase..sbase + 16]);
+                            dst[at + n - 16..at + n].move_from(dst[sbase + n - 16..sbase + n]);
                         } else {
                             dst[at..at + n].move_from(dst[sbase..sbase + n]);
                         }
                     } else if dist == 1 {
                         let b = dst[at - 1];
-                        let seed = min(n, 16);
-                        var k: i64 = 0;
-                        while k < seed { dst[at + k] = b; k += 1; }
-                        var have = seed;
-                        while have < n {
-                            let step = min(have, n - have);
-                            dst[at + have..at + have + step].move_from(dst[at..at + step]);
-                            have += step;
+                        if n <= 16 {
+                            var k: i64 = 0;
+                            while k < n { dst[at + k] = b; k += 1; }
+                        } else {
+                            dst[at] = b; dst[at + 1] = b; dst[at + 2] = b; dst[at + 3] = b;
+                            dst[at + 4] = b; dst[at + 5] = b; dst[at + 6] = b; dst[at + 7] = b;
+                            dst[at + 8..at + 16].move_from(dst[at..at + 8]);
+                            var have: i64 = 16;
+                            if n >= 32 {
+                                dst[at + 16..at + 32].move_from(dst[at..at + 16]);
+                                have = 32;
+                                while have + 32 <= n {
+                                    dst[at + have..at + have + 32].move_from(dst[at..at + 32]);
+                                    have += 32;
+                                }
+                            }
+                            if have < n {
+                                if n - have <= 16 {
+                                    dst[at + n - 16..at + n].move_from(dst[at..at + 16]);
+                                } else {
+                                    dst[at + n - 32..at + n].move_from(dst[at..at + 32]);
+                                }
+                            }
                         }
                     } else {
                         dst[at..at + dist].move_from(dst[at - dist..at]);
@@ -931,19 +959,37 @@ fn decode_fast(r: Reader&, in_bytes: const u8[:], bit_pos: i64&, dst: u8[:], at:
                         } else if n < 4 {
                             var k: i64 = 0;
                             while k < n { dst[at + k] = dst[sbase + k]; k += 1; }
+                        } else if n <= 32 {
+                            dst[at..at + 16].move_from(dst[sbase..sbase + 16]);
+                            dst[at + n - 16..at + n].move_from(dst[sbase + n - 16..sbase + n]);
                         } else {
                             dst[at..at + n].move_from(dst[sbase..sbase + n]);
                         }
                     } else if dist == 1 {
                         let b = dst[at - 1];
-                        let seed = min(n, 16);
-                        var k: i64 = 0;
-                        while k < seed { dst[at + k] = b; k += 1; }
-                        var have = seed;
-                        while have < n {
-                            let step = min(have, n - have);
-                            dst[at + have..at + have + step].move_from(dst[at..at + step]);
-                            have += step;
+                        if n <= 16 {
+                            var k: i64 = 0;
+                            while k < n { dst[at + k] = b; k += 1; }
+                        } else {
+                            dst[at] = b; dst[at + 1] = b; dst[at + 2] = b; dst[at + 3] = b;
+                            dst[at + 4] = b; dst[at + 5] = b; dst[at + 6] = b; dst[at + 7] = b;
+                            dst[at + 8..at + 16].move_from(dst[at..at + 8]);
+                            var have: i64 = 16;
+                            if n >= 32 {
+                                dst[at + 16..at + 32].move_from(dst[at..at + 16]);
+                                have = 32;
+                                while have + 32 <= n {
+                                    dst[at + have..at + have + 32].move_from(dst[at..at + 32]);
+                                    have += 32;
+                                }
+                            }
+                            if have < n {
+                                if n - have <= 16 {
+                                    dst[at + n - 16..at + n].move_from(dst[at..at + 16]);
+                                } else {
+                                    dst[at + n - 32..at + n].move_from(dst[at..at + 32]);
+                                }
+                            }
                         }
                     } else {
                         dst[at..at + dist].move_from(dst[at - dist..at]);

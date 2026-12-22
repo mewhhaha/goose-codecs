@@ -40,6 +40,7 @@ root struct Reader {
 }
 
 let ZR_ZERO_U8: u8[32768] = [0; 32768];
+let ZR_RLE_PERIOD: u8[16] = [0, 16, 16, 18, 16, 20, 18, 21, 16, 18, 20, 22, 24, 26, 28, 30];
 
 inline fn grow_zero_u8(v: u8[>..]&, need: i64) {
     while v.len < need {
@@ -69,13 +70,26 @@ inline fn ensure_lit(d: Reader&, need: i64) {
 fn fill_rle(dst: u8[:], b: u8) {
     let n = dst.len;
     if n == 0 { return; }
-    let seed = min(n, 16);
-    var k: i64 = 0;
-    while k < seed { dst[k] = b; k += 1; }
-    var have = seed;
+    if n <= 16 {
+        var k: i64 = 0;
+        while k < n { dst[k] = b; k += 1; }
+        return;
+    }
+    dst[0] = b; dst[1] = b; dst[2] = b; dst[3] = b;
+    dst[4] = b; dst[5] = b; dst[6] = b; dst[7] = b;
+    dst[8..16].move_from(dst[0..8]);
+    var have: i64 = 16;
+    if n >= 32 {
+        dst[16..32].move_from(dst[0..16]);
+        have = 32;
+        while have + 32 <= n && have < 256 {
+            dst[have..have + 32].move_from(dst[0..32]);
+            have += 32;
+        }
+    }
     while have < n {
         let step = min(have, n - have);
-        dst[have..have + step].move_from(dst[..step]);
+        dst[have..have + step].move_from(dst[0..step]);
         have += step;
     }
 }
@@ -227,8 +241,28 @@ fn match_bytes_at(plain: u8[:], history: const u8[:], head: i64, start: i64, off
         return;
     }
     let base = at;
+    if off == 3 && end - at >= 24 {
+        let b0 = plain[at - 3];
+        let b1 = plain[at - 2];
+        let b2 = plain[at - 1];
+        plain[at] = b0; plain[at + 1] = b1; plain[at + 2] = b2;
+        plain[at + 3] = b0; plain[at + 4] = b1; plain[at + 5] = b2;
+        plain[at + 6] = b0; plain[at + 7] = b1; plain[at + 8] = b2;
+        plain[at + 9] = b0; plain[at + 10] = b1; plain[at + 11] = b2;
+        plain[at + 12..at + 24].move_from(plain[at..at + 12]);
+        var have: i64 = 24;
+        let rem_tot = end - at;
+        while have + 24 <= rem_tot {
+            plain[at + have..at + have + 24].move_from(plain[at..at + 24]);
+            have += 24;
+        }
+        if have < rem_tot {
+            plain[at + have..end].move_from(plain[at..at + (rem_tot - have)]);
+        }
+        return;
+    }
     if off < 16 {
-        let period = ((16 + off - 1) / off) * off;
+        let period = ZR_RLE_PERIOD[off] as i64;
         let seed = min(end - at, period);
         var k: i64 = 0;
         while k < seed { plain[at + k] = plain[at + k - off]; k += 1; }
@@ -318,7 +352,7 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
         let mb = ((me >> 32) & 255) as i64;
         let lb = ((le >> 32) & 255) as i64;
         let need_len = osym + mb + lb;
-        if bc < need_len || bc <= 32 {
+        if bc < need_len || bc < 48 {
             if bp >= 8 && bc >= 0 {
                 let tk = (63 - bc) >> 3;
                 let w = binary::u64le(seq_data, bp - 8);
@@ -412,6 +446,10 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
             if mlen > 8 {
                 out[ppos + 8..ppos + 16].move_from(out[sbase + 8..sbase + 16]);
             }
+        } else if off <= ppos && off >= 16 && mlen <= 32 && ppos + 32 <= plen {
+            let sbase = ppos - off;
+            out[ppos..ppos + 16].move_from(out[sbase..sbase + 16]);
+            out[ppos + 16..ppos + 32].move_from(out[sbase + 16..sbase + 32]);
         } else if off <= ppos && off >= mlen {
             if mlen <= 8 {
                 let sbase = ppos - off;

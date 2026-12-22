@@ -33,6 +33,41 @@ fn decode(d: brread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
         }
         if op == dst.len { return ip, op, result(DRAIN); }
         if d.remaining > d.room && d.phase != brread::SKIP { return ip, op, result(LIMIT); }
+        // Fast zero-buffer header decode for byte-aligned PLAIN / empty-last
+        // meta-blocks (and initial lgwin=16 + PLAIN), avoiding d.bits.bytes refill.
+        if d.bits.bit == d.bits.bytes.len * 8 && ip < src.len {
+            if d.phase == brread::META {
+                let b0 = src[ip] as i64;
+                if (b0 & 3) == 3 && (b0 >> 2) == 0 {
+                    ip += 1;
+                    d.last = true;
+                    d.phase = brread::DONE;
+                    continue;
+                }
+                if src.len - ip >= 3 {
+                    let w = b0 | ((src[ip + 1] as i64) << 8) | ((src[ip + 2] as i64) << 16);
+                    if (w & 7) == 0 && (w >> 19) == 1 {
+                        d.remaining = ((w >> 3) & 0xffff) + 1;
+                        d.gi = 0;
+                        d.last = false;
+                        d.phase = brread::PLAIN;
+                        ip += 3;
+                        continue;
+                    }
+                }
+            } else if d.phase == brread::WINDOW && src.len - ip >= 3 {
+                let w = (src[ip] as i64) | ((src[ip + 1] as i64) << 8) | ((src[ip + 2] as i64) << 16);
+                if (w & 15) == 0 && (w >> 20) == 1 {
+                    d.window = 65520;
+                    d.remaining = ((w >> 4) & 0xffff) + 1;
+                    d.gi = 0;
+                    d.last = false;
+                    d.phase = brread::PLAIN;
+                    ip += 3;
+                    continue;
+                }
+            }
+        }
         // Fast direct zero-bounce copy for aligned PLAIN blocks: drain any
         // buffered prefix first, then copy straight from src to dst.
         if d.phase == brread::PLAIN && d.remaining > 0 {

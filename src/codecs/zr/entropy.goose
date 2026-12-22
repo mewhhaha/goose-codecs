@@ -385,42 +385,42 @@ fn literals4(
     var bp2, bb2, bc2 = rev_init(d2);
     var bp3, bb3, bc3 = rev_init(d3);
     if bc0 < 0 || bc1 < 0 || bc2 < 0 || bc3 < 0 { return false; }
-    let mask = ((1 as u64) << (log as u64)) - 1;
+    let mask = (((1 as u64) << (log as u64)) - 1) & 2047;
     let common = min(min(o0.len, o1.len), min(o2.len, o3.len));
     var i: i64 = 0;
-    while i + 2 <= common {
-        if bc0 < 23 {
+    while i + 4 <= common {
+        if bc0 < 45 {
             if bp0 < 8 { break; }
             let t0 = (63 - bc0) >> 3;
             let w0 = binary::u64le(d0, bp0 - 8);
             bb0 = (bb0 << ((t0 * 8) as u64)) | (w0 >> (((8 - t0) * 8) as u64));
             bp0 -= t0; bc0 |= 56;
         }
-        if bc1 < 23 {
+        if bc1 < 45 {
             if bp1 < 8 { break; }
             let t1 = (63 - bc1) >> 3;
             let w1 = binary::u64le(d1, bp1 - 8);
             bb1 = (bb1 << ((t1 * 8) as u64)) | (w1 >> (((8 - t1) * 8) as u64));
             bp1 -= t1; bc1 |= 56;
         }
-        if bc2 < 23 {
+        if bc2 < 45 {
             if bp2 < 8 { break; }
             let t2 = (63 - bc2) >> 3;
             let w2 = binary::u64le(d2, bp2 - 8);
             bb2 = (bb2 << ((t2 * 8) as u64)) | (w2 >> (((8 - t2) * 8) as u64));
             bp2 -= t2; bc2 |= 56;
         }
-        if bc3 < 23 {
+        if bc3 < 45 {
             if bp3 < 8 { break; }
             let t3 = (63 - bc3) >> 3;
             let w3 = binary::u64le(d3, bp3 - 8);
             bb3 = (bb3 << ((t3 * 8) as u64)) | (w3 >> (((8 - t3) * 8) as u64));
             bp3 -= t3; bc3 |= 56;
         }
-        let a0 = tab[(((bb0 >> ((bc0 - log) as u64)) & mask) & 2047) as i64];
-        let a1 = tab[(((bb1 >> ((bc1 - log) as u64)) & mask) & 2047) as i64];
-        let a2 = tab[(((bb2 >> ((bc2 - log) as u64)) & mask) & 2047) as i64];
-        let a3 = tab[(((bb3 >> ((bc3 - log) as u64)) & mask) & 2047) as i64];
+        let a0 = tab[((bb0 >> ((bc0 - log) as u64)) & mask) as i64];
+        let a1 = tab[((bb1 >> ((bc1 - log) as u64)) & mask) as i64];
+        let a2 = tab[((bb2 >> ((bc2 - log) as u64)) & mask) as i64];
+        let a3 = tab[((bb3 >> ((bc3 - log) as u64)) & mask) as i64];
         bc0 -= (a0 >> 8) as i64;
         bc1 -= (a1 >> 8) as i64;
         bc2 -= (a2 >> 8) as i64;
@@ -430,10 +430,10 @@ fn literals4(
         o2[i] = (a2 & 255) as! u8;
         o3[i] = (a3 & 255) as! u8;
 
-        let b0 = tab[(((bb0 >> ((bc0 - log) as u64)) & mask) & 2047) as i64];
-        let b1 = tab[(((bb1 >> ((bc1 - log) as u64)) & mask) & 2047) as i64];
-        let b2 = tab[(((bb2 >> ((bc2 - log) as u64)) & mask) & 2047) as i64];
-        let b3 = tab[(((bb3 >> ((bc3 - log) as u64)) & mask) & 2047) as i64];
+        let b0 = tab[((bb0 >> ((bc0 - log) as u64)) & mask) as i64];
+        let b1 = tab[((bb1 >> ((bc1 - log) as u64)) & mask) as i64];
+        let b2 = tab[((bb2 >> ((bc2 - log) as u64)) & mask) as i64];
+        let b3 = tab[((bb3 >> ((bc3 - log) as u64)) & mask) as i64];
         bc0 -= (b0 >> 8) as i64;
         bc1 -= (b1 >> 8) as i64;
         bc2 -= (b2 >> 8) as i64;
@@ -442,7 +442,33 @@ fn literals4(
         o1[i + 1] = (b1 & 255) as! u8;
         o2[i + 1] = (b2 & 255) as! u8;
         o3[i + 1] = (b3 & 255) as! u8;
-        i += 2;
+
+        let c0 = tab[((bb0 >> ((bc0 - log) as u64)) & mask) as i64];
+        let c1 = tab[((bb1 >> ((bc1 - log) as u64)) & mask) as i64];
+        let c2 = tab[((bb2 >> ((bc2 - log) as u64)) & mask) as i64];
+        let c3 = tab[((bb3 >> ((bc3 - log) as u64)) & mask) as i64];
+        bc0 -= (c0 >> 8) as i64;
+        bc1 -= (c1 >> 8) as i64;
+        bc2 -= (c2 >> 8) as i64;
+        bc3 -= (c3 >> 8) as i64;
+        o0[i + 2] = (c0 & 255) as! u8;
+        o1[i + 2] = (c1 & 255) as! u8;
+        o2[i + 2] = (c2 & 255) as! u8;
+        o3[i + 2] = (c3 & 255) as! u8;
+
+        let e0 = tab[((bb0 >> ((bc0 - log) as u64)) & mask) as i64];
+        let e1 = tab[((bb1 >> ((bc1 - log) as u64)) & mask) as i64];
+        let e2 = tab[((bb2 >> ((bc2 - log) as u64)) & mask) as i64];
+        let e3 = tab[((bb3 >> ((bc3 - log) as u64)) & mask) as i64];
+        bc0 -= (e0 >> 8) as i64;
+        bc1 -= (e1 >> 8) as i64;
+        bc2 -= (e2 >> 8) as i64;
+        bc3 -= (e3 >> 8) as i64;
+        o0[i + 3] = (e0 & 255) as! u8;
+        o1[i + 3] = (e1 & 255) as! u8;
+        o2[i + 3] = (e2 & 255) as! u8;
+        o3[i + 3] = (e3 & 255) as! u8;
+        i += 4;
     }
     return literals_tail(tab, log, mask, d0, bp0, bb0, bc0, o0, i)
         && literals_tail(tab, log, mask, d1, bp1, bb1, bc1, o1, i)

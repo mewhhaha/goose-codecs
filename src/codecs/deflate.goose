@@ -123,6 +123,9 @@ inline fn df_dist_code(dist: i64) -> i64 {
 
 // --- The writer ------------------------------------------------------------
 
+let DF_ZERO_U32: u32[4096] = [0; 4096];
+let DF_ZERO_U8: u8[32768] = [0; 32768];
+
 struct Deflate {
     level: i64,
     good: i64, lazy: i64, nice: i64, chain: i64,
@@ -139,15 +142,36 @@ struct Deflate {
     total_in: i64,
     ntok: i64,
     lit_freq: u16[286], dist_freq: u16[30],
-    tokens: u32[16384],          // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
-    dict: u8[..32768],           // the preset dictionary's last 32 KiB, for reset
+    tokens: u32[..16384] = [],   // a literal, or 1 << 31 | (distance - 1) << 8 | (length - 3)
+    dict: u8[..32768] = [],      // the preset dictionary's last 32 KiB, for reset
     // Both tables pack an 11-bit multiplicative key tag in bits 21..31 and
     // (window_pos + chain_base) in bits 0..20, avoiding window reads on 99.95%
     // of hash collisions and avoiding table scans for 31 window slides.
     chain_base: i64,
-    head: u32[32768],
-    prev: u32[32768],
-    window: u8[65544],
+    head: u32[..32768] = [],
+    prev: u32[..32768] = [],
+    window: u8[..65544] = [],
+}
+
+inline fn df_ensure_window(w: Deflate&) {
+    if w.window.len == 0 {
+        w.window.append(DF_ZERO_U8);
+        w.window.append(DF_ZERO_U8);
+        w.window.append(DF_ZERO_U8[..8]);
+    }
+}
+
+inline fn df_ensure_bufs(w: Deflate&) {
+    df_ensure_window(w);
+    if w.head.len == 0 {
+        for _ in 8 { w.head.append(DF_ZERO_U32); }
+    }
+    if w.prev.len == 0 {
+        for _ in 8 { w.prev.append(DF_ZERO_U32); }
+    }
+    if w.tokens.len == 0 {
+        for _ in 4 { w.tokens.append(DF_ZERO_U32); }
+    }
 }
 
 // A writer at a level from -2 (HuffmanOnly) to 9, -1 the default (6). A
@@ -210,6 +234,7 @@ fn deflate_writer_dict(level: i64, dict: const u8[:]) -> Deflate {
 
 fn deflate_set_dict(w: Deflate&, dict: const u8[:]) {
     if w.state != DW_OPEN || w.level <= 0 { return; }
+    df_ensure_bufs(w);
     let n = min(dict.len, DF_WSIZE);
     let d = dict[dict.len - n..];
     w.window[..n].move_from(d);
@@ -240,10 +265,11 @@ fn deflate_reset(w: Deflate&) {
     w.ntok = 0;
     for k in 286 { w.lit_freq[k] = 0; }
     for k in 30 { w.dist_freq[k] = 0; }
-    for k in 32768 { w.head[k] = 0; }
+    w.head.clear();
     deflate_set_level(w, level);
     // As Go's Reset: reseed the preset dictionary if one was configured.
     if w.state == DW_OPEN && w.level > 0 && w.dict.len > 0 {
+        df_ensure_bufs(w);
         let n = w.dict.len;
         w.window[..n].move_from(w.dict[..n]);
         for k in n {
@@ -387,70 +413,176 @@ fn df_match(w: Deflate&, dist: i64, len: i64) {
     w.block_bytes += len;
 }
 
-// Greedy levels need no delayed decision. Gather a run of definite
-// literals with a rolling prefix, preserving the chain at every offset.
-// Stop BEFORE an ambiguous position. The ordinary matcher inserts that
-// position and searches from the original head with its full budget.
-fn df_greedy_literals(w: Deflate&, flush: bool) {
+// Fused single-pass greedy compressor for levels 1-3: computes each hash
+// once, checks the 11-bit tag before reading window bytes, walks each chain
+// at most once, and preserves bit-for-bit identical DEFLATE output.
+fn df_compress_greedy(w: Deflate&, out: u8[>..]&, flush: bool) {
+    if w.lookahead == 0 { return; }
     let need = if flush { DF_MIN_MATCH } else { DF_MIN_LOOKAHEAD };
-    let count = min(w.lookahead - need + 1, DF_TOKENS - w.ntok);
-    if count <= 0 { return; }
-    let start = w.strstart;
-    let stop = start + count;
-    let dist = w.max_dist;
-    let depth = w.chain;
+    let dist_lim = w.max_dist;
+    let chain_lim = w.chain;
+    let nice_lim = w.nice;
+    let lazy_lim = w.lazy;
     let base = w.chain_base;
     let win = w.window[..];
     let htab = w.head[..];
     let ptab = w.prev[..];
     let toks = w.tokens[..];
     let lfreq = w.lit_freq[..];
-    var pos = start;
-    var b0 = win[pos];
-    var b1 = win[pos + 1];
-    var key = ((b0 as u32) << 8) | (b1 as u32);
-    var token = w.ntok;
-    while pos < stop {
+    let dfreq = w.dist_freq[..];
+    assert(win.len == 65544 && htab.len == DF_HASH_SIZE && ptab.len == DF_WSIZE
+        && toks.len == 16384 && lfreq.len == 286 && dfreq.len == 30);
+    var pos = w.strstart;
+    var lookahead = w.lookahead;
+    var ntok = w.ntok;
+    var block_bytes = w.block_bytes;
+    var key: u32 = if lookahead >= 2 { ((win[pos] as u32) << 8) | (win[pos + 1] as u32) } else { 0 };
+    var key_valid = lookahead >= 2;
+    loop {
+        if lookahead < need {
+            if !flush || lookahead == 0 { break; }
+            while lookahead > 0 {
+                let c = win[pos];
+                toks[ntok] = c as u32;
+                ntok += 1;
+                lfreq[c as i64] += 1;
+                block_bytes += 1;
+                pos += 1;
+                lookahead -= 1;
+                if ntok >= DF_TOKENS {
+                    w.strstart = pos;
+                    w.lookahead = lookahead;
+                    w.ntok = ntok;
+                    w.block_bytes = block_bytes;
+                    df_block(w, out, false);
+                    ntok = w.ntok;
+                    block_bytes = w.block_bytes;
+                }
+            }
+            break;
+        }
         let b2 = win[pos + 2];
-        key = ((key << 8) | (b2 as u32)) & 0xffffff;
+        if !key_valid {
+            key = ((win[pos] as u32) << 16) | ((win[pos + 1] as u32) << 8) | (b2 as u32);
+            key_valid = true;
+        } else {
+            key = ((key << 8) | (b2 as u32)) & 0xffffff;
+        }
         let hmul = key * 2654435761;
-        let hash = (hmul >> 17) as i64;
+        let h = (hmul >> 17) as i64;
         let tag = (hmul << 15) & 0xffe00000;
-        let head = htab[hash];
-        var entry = head;
+        let old = htab[h];
+        ptab[pos & (DF_WSIZE - 1)] = old;
+        htab[h] = tag | ((pos + base) as! u32);
+        var entry = old;
         var cur = ((entry & 0x1fffff) as i64) - base;
-        let limit = if pos > dist { pos - dist } else { 0 };
+        let limit = if pos > dist_lim { pos - dist_lim } else { 0 };
+        var best_len: i64 = 2;
+        var best_match: i64 = 0;
         if cur >= limit {
-            var left = depth;
-            while cur >= limit {
-                if (entry & 0xffe00000) == tag && win[cur] == b0 && win[cur + 1] == b1 && win[cur + 2] == b2 { break; }
-                left--;
+            let b0 = ((key >> 16) & 0xff) as! u8;
+            let b1 = ((key >> 8) & 0xff) as! u8;
+            var bend = b2;
+            var left = chain_lim;
+            var maxlen: i64 = 0;
+            var nice: i64 = 0;
+            loop {
+                if (entry & 0xffe00000) == tag && win[cur + best_len] == bend && win[cur] == b0 && win[cur + 1] == b1 {
+                    if maxlen == 0 {
+                        maxlen = min(DF_MAX_MATCH, lookahead);
+                        nice = min(nice_lim, lookahead);
+                    }
+                    var len: i64 = 2;
+                    while len < maxlen && len < 8 && win[cur + len] == win[pos + len] { len += 1; }
+                    if len == 8 {
+                        var done = false;
+                        while len + 8 <= maxlen {
+                            let d8 = binary::u64le(win, cur + len) ^ binary::u64le(win, pos + len);
+                            if d8 != 0 {
+                                len += (ctz(d8) >> 3) as i64;
+                                done = true;
+                                break;
+                            }
+                            len += 8;
+                        }
+                        if !done {
+                            while len < maxlen && win[cur + len] == win[pos + len] { len += 1; }
+                        }
+                    }
+                    if len > best_len {
+                        best_match = cur;
+                        best_len = len;
+                        if len >= nice { break; }
+                        if best_len < maxlen { bend = win[pos + best_len]; }
+                    }
+                }
+                left -= 1;
                 if left == 0 { break; }
                 entry = ptab[cur & (DF_WSIZE - 1)];
                 cur = ((entry & 0x1fffff) as i64) - base;
+                if cur < limit { break; }
             }
-            if cur >= limit && left > 0 { break; }
+            if best_len > lookahead { best_len = lookahead; }
         }
-        ptab[pos & (DF_WSIZE - 1)] = head;
-        htab[hash] = tag | ((pos + base) as! u32);
-        toks[token] = b0 as u32;
-        lfreq[b0 as i64] += 1;
-        b0 = b1;
-        b1 = b2;
-        pos++;
-        token++;
+        if best_len >= DF_MIN_MATCH {
+            let dist = pos - best_match;
+            toks[ntok] = (1 << 31 | (dist - 1) << 8 | (best_len - 3)) as! u32;
+            ntok += 1;
+            lfreq[257 + (DF_LEN_CODE[best_len - 3] as i64)] += 1;
+            dfreq[df_dist_code(dist)] += 1;
+            block_bytes += best_len;
+            lookahead -= best_len;
+            if best_len <= lazy_lim && lookahead >= DF_MIN_MATCH {
+                for _ in best_len - 1 {
+                    pos += 1;
+                    key = ((key << 8) | (win[pos + 2] as u32)) & 0xffffff;
+                    let imul = key * 2654435761;
+                    let ih = (imul >> 17) as i64;
+                    let itag = (imul << 15) & 0xffe00000;
+                    ptab[pos & (DF_WSIZE - 1)] = htab[ih];
+                    htab[ih] = itag | ((pos + base) as! u32);
+                }
+                pos += 1;
+                // key currently holds (win[pos-1], win[pos], win[pos+1]), so low 16 bits are (win[pos], win[pos+1])!
+            } else {
+                pos += best_len;
+                key_valid = false;
+            }
+        } else {
+            let b0 = ((key >> 16) & 0xff) as! u8;
+            toks[ntok] = b0 as u32;
+            ntok += 1;
+            lfreq[b0 as i64] += 1;
+            block_bytes += 1;
+            lookahead -= 1;
+            pos += 1;
+        }
+        if ntok >= DF_TOKENS {
+            w.strstart = pos;
+            w.lookahead = lookahead;
+            w.ntok = ntok;
+            w.block_bytes = block_bytes;
+            df_block(w, out, false);
+            ntok = w.ntok;
+            block_bytes = w.block_bytes;
+        }
     }
-    w.ntok = token;
     w.strstart = pos;
-    w.block_bytes += pos - start;
-    w.lookahead -= pos - start;
+    w.lookahead = lookahead;
+    w.ntok = ntok;
+    w.block_bytes = block_bytes;
+    w.match_length = 2;
+    w.prev_length = 2;
 }
 
 // Matches what the window holds: with `flush`, to the end of the input
 // taken; otherwise while the lookahead is long enough for the longest
 // match. Writes a block whenever the token buffer fills.
 fn df_compress(w: Deflate&, out: u8[>..]&, flush: bool) {
-    let lazy_mode = w.level >= 4;
+    if w.level >= 1 && w.level <= 3 {
+        df_compress_greedy(w, out, flush);
+        return;
+    }
     loop {
         if w.lookahead < DF_MIN_LOOKAHEAD && !flush { return; }
         if w.lookahead == 0 { break; }
@@ -461,41 +593,8 @@ fn df_compress(w: Deflate&, out: u8[>..]&, flush: bool) {
             if w.ntok >= DF_TOKENS { df_block(w, out, false); }
             continue;
         }
-        if !lazy_mode {
-            df_greedy_literals(w, flush);
-            if w.ntok >= DF_TOKENS { df_block(w, out, false); continue; }
-            if w.lookahead < DF_MIN_LOOKAHEAD && !flush { return; }
-        }
         var hash_head: i64 = -1;
         if w.lookahead >= DF_MIN_MATCH { hash_head = df_insert(w, w.strstart); }
-        if !lazy_mode {
-            w.match_length = 2;
-            if hash_head >= 0 && w.strstart - hash_head <= w.max_dist {
-                w.prev_length = 2;
-                w.match_length = df_longest_match(w, hash_head);
-            }
-            if w.match_length >= DF_MIN_MATCH {
-                df_match(w, w.strstart - w.match_start, w.match_length);
-                w.lookahead -= w.match_length;
-                if w.match_length <= w.lazy && w.lookahead >= DF_MIN_MATCH {
-                    // Insert the strings the match covers.
-                    for m in w.match_length - 1 {
-                        w.strstart++;
-                        df_insert(w, w.strstart);
-                    }
-                    w.strstart++;
-                } else {
-                    w.strstart += w.match_length;
-                }
-                w.match_length = 2;
-            } else {
-                df_lit(w, w.window[w.strstart]);
-                w.lookahead--;
-                w.strstart++;
-            }
-            if w.ntok >= DF_TOKENS { df_block(w, out, false); }
-            continue;
-        }
         // Lazy: a match is taken only if the next position has none longer.
         w.prev_length = w.match_length;
         w.prev_match = w.match_start;
@@ -648,7 +747,7 @@ fn df_build_lengths(freq: const u16[:], maxbits: i64, lengths: u8[:]) {
     }
     // key[i] is now the length of a[i]'s code (longest first). Count the
     // codes of each length, folding those past maxbits into maxbits.
-    var count: i64[300] = [0; 300];
+    var count: i64[16] = [0; 16];
     for k in used { count[min(key[k], maxbits)]++; }
     var total: i64 = 0;
     for len in 1..maxbits + 1 { total += count[len] << (maxbits - len); }
@@ -784,8 +883,10 @@ fn df_write_tokens(w: Deflate&, out: u8[>..]&, lc: const u16[:], ll: const u8[:]
     var buf: u8[512] = [0; 512];
     var bp: i64 = 0;
     let ntok = w.ntok;
+    let toks = w.tokens[..ntok];
+    assert(lc.len >= 286 && ll.len >= 286 && dc.len >= 30 && dl.len >= 30);
     for k in ntok {
-        let t = w.tokens[k];
+        let t = toks[k];
         if (t >> 31) == 0 {
             let sym = t as i64;
             bits |= (lc[sym] as u64) << (bn as u64);
@@ -852,7 +953,7 @@ fn df_stored(w: Deflate&, out: u8[>..]&, from: i64, n: i64, last: bool) {
         bw_flush(w.bw, out);
         put_le16(out, k as! u64);
         put_le16(out, (k ^ 0xffff) as! u64);
-        out.append(w.window[p..p + k]);
+        if k > 0 { out.append(w.window[p..p + k]); }
         p += k;
         left -= k;
         if left == 0 { break; }
@@ -944,6 +1045,7 @@ fn deflate_write(w: Deflate&, input: const u8[:], out: u8[>..]&) -> i64 {
     var p: i64 = 0;
     w.total_in += input.len;
     if w.level == 0 {
+        df_ensure_window(w);
         // Stored blocks of 65535 bytes, the bytes gathered in the window.
         while p < input.len {
             let n = min(65535 - w.lookahead, input.len - p);
@@ -957,6 +1059,7 @@ fn deflate_write(w: Deflate&, input: const u8[:], out: u8[>..]&) -> i64 {
         }
         return 0;
     }
+    df_ensure_bufs(w);
     while p < input.len {
         p += df_fill(w, input[p..]);
         df_compress(w, out, false);

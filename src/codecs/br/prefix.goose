@@ -61,11 +61,15 @@ const LUT_SUB_BIT: u32 = 0x80000000;
 const LUT_SLOW: u32 = 0xffffffff;
 const LUT_SUB_CAP: i64 = 1536;
 
+let BR_ZERO_U32_512: u32[512] = [0; 512];
+let BR_ZERO_U16_704: u16[704] = [0; 704];
+let BR_ZERO_U16_1536: u16[1536] = [0; 1536];
+
 struct Tree {
     count: i16[16] = [0; 16],
-    symbols: u16[704] = [0; 704],
-    table: u32[512] = [0; 512],
-    sub: u16[1536] = [0; 1536],
+    symbols: u16[..704] = [],
+    table: u32[..512] = [],
+    sub: u16[..1536] = [],
     single: i64 = -1,
 }
 
@@ -96,16 +100,20 @@ fn build(t: Tree&, lengths: const u8[:], allow_single: bool) -> bool {
         next[i] = code;
     }
     if space != 0 { return false; }
-    var sub_max: u8[512] = [0; 512];
-    var long_syms: u16[704] = [0; 704];
-    var long_codes: u16[704] = [0; 704];
-    var long_lens: u8[704] = [0; 704];
-    var nlong: i64 = 0;
+    if t.table.len == 0 { t.table.append(BR_ZERO_U32_512); }
+    var long_syms: u16[..704] = [];
+    var long_codes: u16[..704] = [];
+    var long_lens: u8[..704] = [];
+    var need_syms = false;
+    for i in 10..16 { if t.count[i] != 0 { need_syms = true; break; } }
+    if need_syms && t.symbols.len == 0 { t.symbols.append(BR_ZERO_U16_704); }
     for n, i in lengths {
         if n != 0 {
             let l = n as i64;
-            t.symbols[start[l]] = i as! u16;
-            start[l] += 1;
+            if need_syms {
+                t.symbols[start[l]] = i as! u16;
+                start[l] += 1;
+            }
             let c = next[l];
             next[l] += 1;
             if l <= LUT_BITS {
@@ -118,17 +126,23 @@ fn build(t: Tree&, lengths: const u8[:], allow_single: bool) -> bool {
                     k += step;
                 }
             } else {
-                let pfx = codecdf::reverse_bits(c >> (l - LUT_BITS), LUT_BITS);
-                let extra = (l - LUT_BITS) as! u8;
-                if extra > sub_max[pfx] { sub_max[pfx] = extra; }
-                long_syms[nlong] = i as! u16;
-                long_codes[nlong] = c as! u16;
-                long_lens[nlong] = l as! u8;
-                nlong += 1;
+                long_syms.push(i as! u16);
+                long_codes.push(c as! u16);
+                long_lens.push(l as! u8);
             }
         }
     }
+    let nlong = long_syms.len;
     if nlong > 0 {
+        if t.sub.len == 0 { t.sub.append(BR_ZERO_U16_1536); }
+        var sub_max: u8[512] = [0; 512];
+        for j in nlong {
+            let c = long_codes[j] as i64;
+            let l = long_lens[j] as i64;
+            let pfx = codecdf::reverse_bits(c >> (l - LUT_BITS), LUT_BITS);
+            let extra = (l - LUT_BITS) as! u8;
+            if extra > sub_max[pfx] { sub_max[pfx] = extra; }
+        }
         var sub_pos: i64 = 0;
         for pfx in LUT_SIZE {
             let sb = sub_max[pfx] as i64;

@@ -62,6 +62,40 @@ fn plan_literals(lits: const u8[:], l: ZstdLits&, has_prev: bool, prev_len: cons
     l.nstreams = if n < 256 { 1 } else { 4 };
     let seg = if l.nstreams == 1 { n } else { (n + 3) / 4 };
 
+    // Fast path for treeless reuse (level <= 2): avoid zeroing 5 KiB of
+    // per-stream histograms when the previous block's Huffman table covers all
+    // literals and beats raw.
+    if has_prev && fast_reuse {
+        var cover = true;
+        var tcsize = if l.nstreams == 4 { 6 } else { 0 };
+        for i in l.nstreams {
+            let run = lits[i * seg..min((i + 1) * seg, n)];
+            var nb: i64 = 0;
+            for b in run {
+                let bl = prev_len[b as i64] as i64;
+                if bl == 0 { cover = false; break; }
+                nb += bl;
+            }
+            if !cover { break; }
+            l.bytes[i] = (nb + 8) >> 3;
+            tcsize += l.bytes[i];
+        }
+        if cover {
+            let big = max(n, tcsize);
+            let tlh = if l.nstreams == 1 || big < 1024 { 3 } else if big < 16384 { 4 } else { 5 };
+            if tlh + tcsize < l.size {
+                l.kind = ZSTD_TREELESS;
+                l.lh = tlh;
+                l.csize = tcsize;
+                l.size = tlh + tcsize;
+                l.ndesc = 0;
+                l.len[..256].move_from(prev_len[..256]);
+                l.code[..256].move_from(prev_code[..256]);
+                return;
+            }
+        }
+    }
+
     var hist: u32[1024] = [0; 1024];
     var freq: u32[256] = [0; 256];
     for k in l.nstreams {

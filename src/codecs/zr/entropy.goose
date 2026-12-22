@@ -105,8 +105,14 @@ inline fn pack_seq_slot(slot: u64, extra: i64, base_val: i64) -> u64 {
     return (slot & 0xffffffff) | ((extra as! u64) << 32) | ((base_val as! u64) << 40);
 }
 
+let ZR_ZERO_U64: u64[512] = [0; 512];
+let ZR_ZERO_U16: u16[2048] = [0; 2048];
+
 inline fn ensure_fse_slots(t: Fse&) {
-    if t.slots.len < 512 { t.slots.resize(512, 0); }
+    if t.slots.len < 512 {
+        t.slots.clear();
+        t.slots.append(ZR_ZERO_U64);
+    }
 }
 
 fn spread(t: Fse&, norm: const i64[:], log: i64) -> bool {
@@ -269,7 +275,10 @@ fn read_tree(h: Huffman&, data: const u8[:]) -> i64 {
         base += counts[w] << (w - 1);
         counts[w] = start;
     }
-    if h.table.len < 2048 { h.table.resize(2048, 0); }
+    if h.table.len < 2048 {
+        h.table.clear();
+        h.table.append(ZR_ZERO_U16);
+    }
     for weight, s in weights[..n + 1] {
         let w = weight as i64;
         if w == 0 { continue; }

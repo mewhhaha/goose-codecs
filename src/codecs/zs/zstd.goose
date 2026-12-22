@@ -43,9 +43,17 @@ let ZSTD_LONG_SIZE = 1 << ZSTD_LONG_LOG;
 // Level 3's step over input with no match grows by 1 every this many bytes.
 let ZSTD_DFAST_STEP = 1 << 7;
 // A block ends when it holds this many sequences.
-let ZSTD_SEQ_MAX = 1 << 11;
+let ZSTD_SEQ_MAX = 1 << 13;
 
 let ZSTD_ZERO_U32: u32[1024] = [0; 1024];
+let ZSTD_ZERO_U8: u8[8192] = [0; 8192];
+
+inline fn zstd_grow_u8(v: u8[>..]&, need: i64) {
+    while v.len < need {
+        let chunk = min(8192, need - v.len);
+        v.append(ZSTD_ZERO_U8[..chunk]);
+    }
+}
 
 // A zstd stream. Its blocks depend only on its input and where it was flushed,
 // not on how the input was split across writes: a block is matched once it
@@ -203,6 +211,12 @@ fn zstd_slide(e: ZstdEncoder&) {
 // it reaches end.
 fn next_block(e: ZstdEncoder&, out: u8[>..]&, end: i64, last: bool) {
     let start = e.pos;
+    let data = e.win[start..end];
+    if is_run(data) {
+        zstd_stored(out, data, true, last);
+        e.pos = end;
+        return;
+    }
     e.nseq = 0;
     e.matched = 0;
     e.nlit = 0;
@@ -220,8 +234,16 @@ inline fn hash_zstd32(v: u32) -> i64 {
     return (((v * 0x1e35a7bd) >> (32 - ZSTD_FAST_LOG)) % ZSTD_HASH_SIZE) as! i64;
 }
 
-// Fast single-table matcher (levels 1-2): 1x 64-bit load supplies ip, ip+1, and
-// ip+2 repeat check; adaptive skip step accelerates past incompressible blocks.
+// Fast single-table matcher (levels 1-2): avoids binary::u32le/u64le slice
+// pack/unpack overhead via inline byte loads; adaptive skip step accelerates
+// past incompressible blocks.
+inline fn load32_fast(win: const u8[:], p: i64) -> u32 {
+    return (win[p] as u32)
+        | ((win[p + 1] as u32) << 8)
+        | ((win[p + 2] as u32) << 16)
+        | ((win[p + 3] as u32) << 24);
+}
+
 fn match_zstd_fast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64, end: i64) -> i64 {
     let head = e.head[..ZSTD_HASH_SIZE];
     let win = e.win[..end];
@@ -234,26 +256,35 @@ fn match_zstd_fast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64,
     let base = e.base;
     while ip + 1 < limit {
         let here = (base + ip) as! u32;
-        let cur64 = load64(win, ip);
-        let v0 = cur64 as! u32;
+        let b0 = win[ip] as u32;
+        let b1 = win[ip + 1] as u32;
+        let b2 = win[ip + 2] as u32;
+        let b3 = win[ip + 3] as u32;
+        let v0 = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
         let h0 = hash_zstd32(v0);
         let c0 = head[h0];
         head[h0] = here;
         var p = ip + 2;
         var d = off1;
-        if d <= p && load32(win, p - d) == ((cur64 >> 16) as! u32) {
+        let b4 = win[ip + 4] as u32;
+        if d <= p && win[p - d] == (b2 as! u8) && win[p + 1 - d] == (b3 as! u8)
+            && win[p + 2 - d] == (b4 as! u8) && win[p + 3 - d] == win[ip + 5] {
             if p - 1 - d >= 0 && win[p - 1] == win[p - 1 - d] { p--; }
         } else {
             p = ip;
             d = (here - c0) as i64;
-            if !(d >= 1 && d < ZSTD_HIST && d <= p && load32(win, p - d) == v0) {
-                let v1 = (cur64 >> 8) as! u32;
+            if !(d >= 1 && d < ZSTD_HIST && d <= p
+                && win[p - d] == (b0 as! u8) && win[p + 1 - d] == (b1 as! u8)
+                && win[p + 2 - d] == (b2 as! u8) && win[p + 3 - d] == (b3 as! u8)) {
+                let v1 = b1 | (b2 << 8) | (b3 << 16) | (b4 << 24);
                 let h1 = hash_zstd32(v1);
                 let c1 = head[h1];
                 head[h1] = here + 1;
                 p = ip + 1;
                 d = ((here + 1) - c1) as i64;
-                if !(d >= 1 && d < ZSTD_HIST && d <= p && load32(win, p - d) == v1) {
+                if !(d >= 1 && d < ZSTD_HIST && d <= p
+                    && win[p - d] == (b1 as! u8) && win[p + 1 - d] == (b2 as! u8)
+                    && win[p + 2 - d] == (b3 as! u8) && win[p + 3 - d] == (b4 as! u8)) {
                     let gap = ip - anchor;
                     ip += (gap >> ZSTD_SKIP_LOG) + 2;
                     if e.nseq == 0 && gap >= 512 { ip += gap >> 4; }
@@ -270,13 +301,14 @@ fn match_zstd_fast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64,
         anchor = ip;
         guard e.nseq < ZSTD_SEQ_MAX else { break; }
         guard ip <= limit else { continue; }
-        head[hash_zstd32(load32(win, ip - 2))] = (base + ip - 2) as! u32;
-        while ip <= limit && off2 <= ip && load32(win, ip - off2) == load32(win, ip) {
+        head[hash_zstd32(load32_fast(win, ip - 2))] = (base + ip - 2) as! u32;
+        while ip <= limit && off2 <= ip && win[ip - off2] == win[ip]
+            && load32_fast(win, ip - off2) == load32_fast(win, ip) {
             let n = 4 + zstd_match_len(win, ip - off2 + 4, ip + 4, end - ip - 4);
             let t = off2;
             off2 = off1;
             off1 = t;
-            head[hash_zstd32(load32(win, ip))] = (base + ip) as! u32;
+            head[hash_zstd32(load32_fast(win, ip))] = (base + ip) as! u32;
             zstd_seq(e, seqs, lits, ip, 0, off1, n);
             ip += n;
             anchor = ip;
@@ -423,19 +455,27 @@ fn match_zstd_dfast(e: ZstdEncoder&, seqs: u64[>..]&, lits: u8[>..]&, start: i64
 
 inline fn zstd_match_len(win: const u8[:], a: i64, b: i64, most: i64) -> i64 {
     var n: i64 = 0;
-    while n + 8 <= most {
-        let d = load64(win, a + n) ^ load64(win, b + n);
-        if d != 0 { return n + ((ctz(d) >> 3) as i64); }
-        n += 8;
-        if n == 64 {
-            var step: i64 = 64;
+    if most >= 8 {
+        let d0 = load64(win, a) ^ load64(win, b);
+        if d0 != 0 { return (ctz(d0) >> 3) as i64; }
+        n = 8;
+        if most >= 16 {
+            let d1 = load64(win, a + 8) ^ load64(win, b + 8);
+            if d1 != 0 { return 8 + ((ctz(d1) >> 3) as i64); }
+            n = 16;
+            var step: i64 = 16;
             while n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] {
                 n += step;
                 if step < 1024 { step <<= 1; }
             }
-            while step >= 32 {
+            while step >= 16 {
                 if n + step <= most && win[a + n..a + n + step] == win[b + n..b + n + step] { n += step; }
                 step >>= 1;
+            }
+            if n + 8 <= most {
+                let d2 = load64(win, a + n) ^ load64(win, b + n);
+                if d2 != 0 { return n + ((ctz(d2) >> 3) as i64); }
+                n += 8;
             }
         }
     }
@@ -456,7 +496,7 @@ inline fn zstd_seq(e: ZstdEncoder&, seqs: u64[>..]&, lits_buf: u8[>..]&, from: i
 // RLE where it's one repeated byte.
 fn zstd_block(e: ZstdEncoder&, seqs: u64[>..]&, lits_buf: u8[>..]&, out: u8[>..]&, start: i64, end: i64, last: bool) {
     let data = e.win[start..end];
-    let run = is_run(data);
+    let run = false;
     if !run {
         let n = e.nseq;
         // Fast path for zero-sequence (incompressible or literal-only) blocks:
@@ -595,11 +635,15 @@ inline fn is_run(data: const u8[:]) -> bool {
     return data[..n - 1] == data[1..];
 }
 
-fn code_seqs(e: ZstdEncoder&, seqs: u64[>..]&, llc: u8[>..]&, ofc: u8[>..]&, mlc: u8[>..]&, cl: i64[64]&, co: i64[64]&, cm: i64[64]&) -> i64, i64, i64 {
+fn code_seqs(e: ZstdEncoder&, seqs_v: u64[>..]&, llc_v: u8[>..]&, ofc_v: u8[>..]&, mlc_v: u8[>..]&, cl: i64[64]&, co: i64[64]&, cm: i64[64]&) -> i64, i64, i64 {
     let n = e.nseq;
-    llc.resize(n, 0);
-    ofc.resize(n, 0);
-    mlc.resize(n, 0);
+    zstd_grow_u8(llc_v, n);
+    zstd_grow_u8(ofc_v, n);
+    zstd_grow_u8(mlc_v, n);
+    let seqs = seqs_v[..n];
+    let llc = llc_v[..n];
+    let ofc = ofc_v[..n];
+    let mlc = mlc_v[..n];
     var r0 = e.rep0;
     var r1 = e.rep1;
     var r2 = e.rep2;
@@ -890,38 +934,53 @@ fn put_seqs(nseq: i64, seqs: const u64[:], llc: const u8[:], ofc: const u8[:], m
         let mn1 = ML_BITS[mc1];
         let ox1 = (s1 >> 40) - (1 << oc1) as! u64;
         let on1 = oc1;
-        bits |= lx1 << nbits;
-        nbits += ln1;
-        if nbits >= 32 {
-            buf[o] = bits as! u8;
-            buf[o + 1] = (bits >> 8) as! u8;
-            buf[o + 2] = (bits >> 16) as! u8;
-            buf[o + 3] = (bits >> 24) as! u8;
-            o += 4;
-            bits >>= 32;
-            nbits -= 32;
-        }
-        bits |= mx1 << nbits;
-        nbits += mn1;
-        if nbits >= 32 {
-            buf[o] = bits as! u8;
-            buf[o + 1] = (bits >> 8) as! u8;
-            buf[o + 2] = (bits >> 16) as! u8;
-            buf[o + 3] = (bits >> 24) as! u8;
-            o += 4;
-            bits >>= 32;
-            nbits -= 32;
-        }
-        bits |= ox1 << nbits;
-        nbits += on1;
-        if nbits >= 32 {
-            buf[o] = bits as! u8;
-            buf[o + 1] = (bits >> 8) as! u8;
-            buf[o + 2] = (bits >> 16) as! u8;
-            buf[o + 3] = (bits >> 24) as! u8;
-            o += 4;
-            bits >>= 32;
-            nbits -= 32;
+        let tot1 = ln1 + mn1 + on1;
+        if nbits + tot1 < 64 {
+            bits |= (lx1 | (mx1 << ln1) | (ox1 << (ln1 + mn1))) << nbits;
+            nbits += tot1;
+            if nbits >= 32 {
+                buf[o] = bits as! u8;
+                buf[o + 1] = (bits >> 8) as! u8;
+                buf[o + 2] = (bits >> 16) as! u8;
+                buf[o + 3] = (bits >> 24) as! u8;
+                o += 4;
+                bits >>= 32;
+                nbits -= 32;
+            }
+        } else {
+            bits |= lx1 << nbits;
+            nbits += ln1;
+            if nbits >= 32 {
+                buf[o] = bits as! u8;
+                buf[o + 1] = (bits >> 8) as! u8;
+                buf[o + 2] = (bits >> 16) as! u8;
+                buf[o + 3] = (bits >> 24) as! u8;
+                o += 4;
+                bits >>= 32;
+                nbits -= 32;
+            }
+            bits |= mx1 << nbits;
+            nbits += mn1;
+            if nbits >= 32 {
+                buf[o] = bits as! u8;
+                buf[o + 1] = (bits >> 8) as! u8;
+                buf[o + 2] = (bits >> 16) as! u8;
+                buf[o + 3] = (bits >> 24) as! u8;
+                o += 4;
+                bits >>= 32;
+                nbits -= 32;
+            }
+            bits |= ox1 << nbits;
+            nbits += on1;
+            if nbits >= 32 {
+                buf[o] = bits as! u8;
+                buf[o + 1] = (bits >> 8) as! u8;
+                buf[o + 2] = (bits >> 16) as! u8;
+                buf[o + 3] = (bits >> 24) as! u8;
+                o += 4;
+                bits >>= 32;
+                nbits -= 32;
+            }
         }
         if o >= STAGE {
             out.append(buf[..o]);

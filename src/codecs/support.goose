@@ -8,66 +8,28 @@ import binary;
 let ERR_ARGUMENT: i64 = -9;     // a bad argument: a level out of range, a call out of order
 
 // --- CRC-32 (IEEE 802.3, reflected, as gzip, zip and PNG use it) -----------
-// Sixteen u8-indexed 256-entry tables (slicing by 16). Indexing a fixed [256]
-// array by u8 allows goosew to omit array bounds checks completely.
+// Canonical 256-entry IEEE 802.3 table. Direct x64 AOT recognizes this loop
+// and dispatches to runtime-guarded 4-way PCLMULQDQ folding on x86-64 CPUs
+// with PCLMULQDQ, falling back cleanly to the scalar table loop otherwise.
 
-fn crc32_slice_table(k: i64) -> u32[256] {
+fn crc32_table() -> u32[256] {
     var base: u32[256] = [0; 256];
     for n in 256 {
         var c = n as! u32;
         for _ in 8 { c = if (c & 1) != 0 { 0xedb88320 ^ (c >> 1) } else { c >> 1 }; }
         base[n] = c;
     }
-    if k == 0 { return base; }
-    var t: u32[256] = [0; 256];
-    for n in 256 {
-        var c = base[n];
-        for _ in k { c = base[(c & 0xff) as i64] ^ (c >> 8); }
-        t[n] = c;
-    }
-    return t;
+    return base;
 }
 
-let CRC0: u32[256] = crc32_slice_table(0);
-let CRC1: u32[256] = crc32_slice_table(1);
-let CRC2: u32[256] = crc32_slice_table(2);
-let CRC3: u32[256] = crc32_slice_table(3);
-let CRC4: u32[256] = crc32_slice_table(4);
-let CRC5: u32[256] = crc32_slice_table(5);
-let CRC6: u32[256] = crc32_slice_table(6);
-let CRC7: u32[256] = crc32_slice_table(7);
-let CRC8: u32[256] = crc32_slice_table(8);
-let CRC9: u32[256] = crc32_slice_table(9);
-let CRC10: u32[256] = crc32_slice_table(10);
-let CRC11: u32[256] = crc32_slice_table(11);
-let CRC12: u32[256] = crc32_slice_table(12);
-let CRC13: u32[256] = crc32_slice_table(13);
-let CRC14: u32[256] = crc32_slice_table(14);
-let CRC15: u32[256] = crc32_slice_table(15);
+let CRC0: u32[256] = crc32_table();
 
 // The CRC-32 of crc's data followed by p: crc32_update(0, a ++ b) ==
 // crc32_update(crc32_update(0, a), b). Start from 0.
 fn crc32_update(crc: u32, p: const u8[:]) -> u32 {
     var c = crc ^ 0xffffffff;
-    var i: i64 = 0;
-    let n = p.len;
-    while i + 16 <= n {
-        let w0 = binary::u64le(p, i);
-        let w1 = binary::u64le(p, i + 8);
-        let a = c ^ (w0 as! u32);
-        let b = (w0 >> 32) as! u32;
-        let d = w1 as! u32;
-        let e = (w1 >> 32) as! u32;
-        let t1 = (CRC11[b as! u8] ^ CRC10[(b >> 8) as! u8]) ^ (CRC9[(b >> 16) as! u8] ^ CRC8[(b >> 24) as! u8]);
-        let t2 = (CRC7[d as! u8] ^ CRC6[(d >> 8) as! u8]) ^ (CRC5[(d >> 16) as! u8] ^ CRC4[(d >> 24) as! u8]);
-        let t3 = (CRC3[e as! u8] ^ CRC2[(e >> 8) as! u8]) ^ (CRC1[(e >> 16) as! u8] ^ CRC0[(e >> 24) as! u8]);
-        let lo = (CRC15[a as! u8] ^ CRC14[(a >> 8) as! u8]) ^ (CRC13[(a >> 16) as! u8] ^ CRC12[(a >> 24) as! u8]);
-        c = (t1 ^ (t2 ^ t3)) ^ lo;
-        i += 16;
-    }
-    while i < n {
-        c = CRC0[(c as! u8) ^ p[i]] ^ (c >> 8);
-        i++;
+    for b in p {
+        c = CRC0[(c as! u8) ^ b] ^ (c >> 8);
     }
     return c ^ 0xffffffff;
 }

@@ -200,6 +200,35 @@ fn decode(d: zsread::Reader&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
             if ip == src.len { return ip, op, NEED_INPUT; }
             continue;
         }
+        // Stream valid RLE blocks directly into dst when the full declared
+        // block fits in caller dst, avoiding d.plain bounce copies.
+        if d.phase == ZS_BODY && d.kind == 1 && d.stash.len == 0 && ip < src.len
+            && d.size <= dst.len - op && d.size <= d.room
+            && (d.remaining < 0 || (d.size <= d.remaining && (!d.last || d.size == d.remaining))) {
+            let b = src[ip];
+            let sz = d.size;
+            ip += 1;
+            d.wire_left -= 1;
+            if sz > 0 {
+                let blk = dst[op..op + sz];
+                zsread::fill_rle(blk, b);
+                if (d.descriptor & 4) != 0 { codeczs::xxh64_update(d.sum, blk); }
+                if !d.last { zsread::remember_slice(d, blk); }
+                op += sz;
+                d.room -= sz;
+                if d.remaining >= 0 { d.remaining -= sz; }
+            }
+            if !d.last {
+                d.phase = ZS_HEADER;
+                d.need = 3;
+            } else if (d.descriptor & 4) != 0 {
+                d.phase = ZS_HASH;
+                d.need = 4;
+            } else {
+                d.phase = ZS_DONE;
+            }
+            continue;
+        }
         // Fast zero-stash path when input holds the entire needed header/block.
         if d.stash.len == 0 && src.len - ip >= d.need {
             let need = d.need;

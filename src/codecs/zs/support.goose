@@ -115,34 +115,11 @@ fn xxh64_stripes(x: Xxh64&, data: const u8[:]) {
     var v4 = x.v4;
     let dlen = data.len;
     var i: i64 = 0;
-    while i + 64 <= dlen {
-        let w1 = binary::u64le(data, i);
-        let w2 = binary::u64le(data, i + 8);
-        let w3 = binary::u64le(data, i + 16);
-        let w4 = binary::u64le(data, i + 24);
-        let t1 = v1 + w1 * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
-        let t2 = v2 + w2 * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
-        let t3 = v3 + w3 * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
-        let t4 = v4 + w4 * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
-        let w5 = binary::u64le(data, i + 32);
-        let w6 = binary::u64le(data, i + 40);
-        let w7 = binary::u64le(data, i + 48);
-        let w8 = binary::u64le(data, i + 56);
-        let t5 = v1 + w5 * XXH_P2; v1 = ((t5 << 31) | (t5 >> 33)) * XXH_P1;
-        let t6 = v2 + w6 * XXH_P2; v2 = ((t6 << 31) | (t6 >> 33)) * XXH_P1;
-        let t7 = v3 + w7 * XXH_P2; v3 = ((t7 << 31) | (t7 >> 33)) * XXH_P1;
-        let t8 = v4 + w8 * XXH_P2; v4 = ((t8 << 31) | (t8 >> 33)) * XXH_P1;
-        i += 64;
-    }
     while i + 32 <= dlen {
-        let w1 = binary::u64le(data, i);
-        let w2 = binary::u64le(data, i + 8);
-        let w3 = binary::u64le(data, i + 16);
-        let w4 = binary::u64le(data, i + 24);
-        let t1 = v1 + w1 * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
-        let t2 = v2 + w2 * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
-        let t3 = v3 + w3 * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
-        let t4 = v4 + w4 * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
+        let t1 = v1 + binary::u64le(data, i) * XXH_P2; v1 = ((t1 << 31) | (t1 >> 33)) * XXH_P1;
+        let t2 = v2 + binary::u64le(data, i + 8) * XXH_P2; v2 = ((t2 << 31) | (t2 >> 33)) * XXH_P1;
+        let t3 = v3 + binary::u64le(data, i + 16) * XXH_P2; v3 = ((t3 << 31) | (t3 >> 33)) * XXH_P1;
+        let t4 = v4 + binary::u64le(data, i + 24) * XXH_P2; v4 = ((t4 << 31) | (t4 >> 33)) * XXH_P1;
         i += 32;
     }
     x.v1 = v1;

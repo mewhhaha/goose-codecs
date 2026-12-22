@@ -18,6 +18,8 @@ let FSE_STATES = 512;
 // next[(state >> n) + dfs[s]]: size plus the state that decodes s and reads
 // those bits. A table of accuracy 0 codes one symbol in no bits, as an RLE
 // mode does.
+let FSE_ZERO_U16: u16[FSE_STATES] = [0; FSE_STATES];
+
 struct Fse {
     log: i64 = 0,
     // The distribution, of nsym symbols; -1 is a probability "less than 1".
@@ -25,7 +27,7 @@ struct Fse {
     norm: i64[FSE_SYMS],
     dnb: i32[FSE_SYMS],
     dfs: i32[FSE_SYMS],
-    next: u16[FSE_STATES],
+    next: u16[..FSE_STATES] = [],
 }
 
 fn fse_table(norm: const i64[:], log: i64) -> Fse {
@@ -40,6 +42,21 @@ fn fse_build(f: Fse&, norm: const i64[:], log: i64) {
     let size = 1 << log;
     f.log = log;
     f.nsym = norm.len;
+    if f.next.len < size {
+        f.next.clear();
+        f.next.append(FSE_ZERO_U16[..size]);
+    }
+    if log == 0 {
+        for p, s in norm {
+            f.norm[s] = p;
+            if p != 0 {
+                f.dnb[s] = -1;
+                f.dfs[s] = -1;
+                f.next[0] = 1;
+            }
+        }
+        return;
+    }
     var sym: u8[FSE_STATES] = [0; FSE_STATES];
     // Where each symbol's states start in next, in the order a decoder
     // numbers them.

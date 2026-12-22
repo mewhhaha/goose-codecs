@@ -39,10 +39,19 @@ root struct Reader {
     ml: Fse = Fse {},
 }
 
+let ZR_ZERO_U8: u8[32768] = [0; 32768];
+
+inline fn grow_zero_u8(v: u8[>..]&, need: i64) {
+    while v.len < need {
+        let chunk = min(32768, need - v.len);
+        v.append(ZR_ZERO_U8[..chunk]);
+    }
+}
+
 inline fn ensure_plain_buf(plain: u8[>..]&, limit: i64, need: i64) {
     if plain.len < need {
         let cap = min(limit + 16, max(need, max(32768, plain.len * 2)));
-        plain.resize(cap, 0);
+        grow_zero_u8(plain, cap);
     }
 }
 
@@ -53,7 +62,7 @@ inline fn ensure_plain(d: Reader&, need: i64) {
 inline fn ensure_lit(d: Reader&, need: i64) {
     if d.lit.len < need {
         let cap = min(d.limit, max(need, max(4096, d.lit.len * 2)));
-        d.lit.resize(cap, 0);
+        grow_zero_u8(d.lit, cap);
     }
 }
 
@@ -217,6 +226,20 @@ fn match_bytes_at(plain: u8[:], history: const u8[:], head: i64, start: i64, off
         fill_rle(plain[at..end], plain[at - 1]);
         return;
     }
+    let base = at;
+    if off < 16 {
+        let period = ((16 + off - 1) / off) * off;
+        let seed = min(end - at, period);
+        var k: i64 = 0;
+        while k < seed { plain[at + k] = plain[at + k - off]; k += 1; }
+        var have = seed;
+        while have < end - base {
+            let n = min(end - base - have, have);
+            plain[base + have..base + have + n].move_from(plain[base..base + n]);
+            have += n;
+        }
+        return;
+    }
     let src = at - off;
     while at < end {
         let n = min(end - at, at - src);
@@ -272,8 +295,11 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     assert(ll_slots.len == 512 && of_slots.len == 512 && ml_slots.len == 512);
 
     let limit = d.limit;
-    ensure_plain_buf(d.plain, limit, min(limit + 16, max(32768, lit_total + count * 8) + 16));
-    var plen = d.plain.len;
+    let want_cap = limit + 16;
+    if d.plain.len < want_cap { grow_zero_u8(d.plain, want_cap); }
+    let plen = d.plain.len;
+    let out = d.plain[..plen];
+    let lits = if raw_lit_off >= 0 { data[raw_lit_off..raw_lit_off + lit_total] } else { d.lit[..lit_total] };
     var lit_at: i64 = 0;
     var ppos: i64 = 0;
     let win = d.window;
@@ -292,8 +318,8 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
         let mb = ((me >> 32) & 255) as i64;
         let lb = ((le >> 32) & 255) as i64;
         let need_len = osym + mb + lb;
-        if bc <= 32 {
-            if bp >= 8 {
+        if bc < need_len || bc <= 32 {
+            if bp >= 8 && bc >= 0 {
                 let tk = (63 - bc) >> 3;
                 let w = binary::u64le(seq_data, bp - 8);
                 bb = (bb << ((tk * 8) as u64)) | (w >> (((8 - tk) * 8) as u64));
@@ -349,30 +375,16 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
             }
         }
         if bc < 0 || lit_at + llen > lit_total || ppos + llen + mlen > limit { return false; }
-        if ppos + llen + mlen + 16 > plen {
-            ensure_plain_buf(d.plain, limit, ppos + llen + mlen + 16);
-            plen = d.plain.len;
-        }
         if llen > 0 {
             if llen <= 8 && ppos + 8 <= plen && lit_at + 8 <= lit_total {
-                if raw_lit_off >= 0 {
-                    d.plain[ppos..ppos + 8].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_at + 8]);
-                } else {
-                    d.plain[ppos..ppos + 8].move_from(d.lit[lit_at..lit_at + 8]);
-                }
+                out[ppos..ppos + 8].move_from(lits[lit_at..lit_at + 8]);
+            } else if llen <= 16 && ppos + 16 <= plen && lit_at + 16 <= lit_total {
+                out[ppos..ppos + 16].move_from(lits[lit_at..lit_at + 16]);
             } else if llen <= 8 {
-                if raw_lit_off >= 0 {
-                    let sbase = raw_lit_off + lit_at;
-                    var k: i64 = 0;
-                    while k < llen { d.plain[ppos + k] = data[sbase + k]; k += 1; }
-                } else {
-                    var k: i64 = 0;
-                    while k < llen { d.plain[ppos + k] = d.lit[lit_at + k]; k += 1; }
-                }
-            } else if raw_lit_off >= 0 {
-                d.plain[ppos..ppos + llen].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_at + llen]);
+                var k: i64 = 0;
+                while k < llen { out[ppos + k] = lits[lit_at + k]; k += 1; }
             } else {
-                d.plain[ppos..ppos + llen].move_from(d.lit[lit_at..lit_at + llen]);
+                out[ppos..ppos + llen].move_from(lits[lit_at..lit_at + llen]);
             }
             ppos += llen;
             lit_at += llen;
@@ -396,20 +408,20 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
         if off < 1 || off > win || off > hlen + ppos { return false; }
         if off <= ppos && off >= 8 && mlen <= 16 && ppos + 16 <= plen {
             let sbase = ppos - off;
-            d.plain[ppos..ppos + 8].move_from(d.plain[sbase..sbase + 8]);
+            out[ppos..ppos + 8].move_from(out[sbase..sbase + 8]);
             if mlen > 8 {
-                d.plain[ppos + 8..ppos + 16].move_from(d.plain[sbase + 8..sbase + 16]);
+                out[ppos + 8..ppos + 16].move_from(out[sbase + 8..sbase + 16]);
             }
         } else if off <= ppos && off >= mlen {
             if mlen <= 8 {
                 let sbase = ppos - off;
                 var k: i64 = 0;
-                while k < mlen { d.plain[ppos + k] = d.plain[sbase + k]; k += 1; }
+                while k < mlen { out[ppos + k] = out[sbase + k]; k += 1; }
             } else {
-                d.plain[ppos..ppos + mlen].move_from(d.plain[ppos - off..ppos - off + mlen]);
+                out[ppos..ppos + mlen].move_from(out[ppos - off..ppos - off + mlen]);
             }
         } else {
-            match_bytes_at(d.plain[..], d.history, d.head, ppos, off, mlen);
+            match_bytes_at(out, d.history, d.head, ppos, off, mlen);
         }
         ppos += mlen;
         i += 1;
@@ -420,12 +432,7 @@ fn compressed(d: Reader&, data: const u8[:]) -> bool {
     let tail = lit_total - lit_at;
     if bp != 0 || bc != 0 || ppos + tail > limit { return false; }
     if tail > 0 {
-        ensure_plain_buf(d.plain, limit, ppos + tail);
-        if raw_lit_off >= 0 {
-            d.plain[ppos..ppos + tail].move_from(data[raw_lit_off + lit_at..raw_lit_off + lit_total]);
-        } else {
-            d.plain[ppos..ppos + tail].move_from(d.lit[lit_at..lit_total]);
-        }
+        out[ppos..ppos + tail].move_from(lits[lit_at..lit_total]);
         ppos += tail;
     }
     d.plain_len = ppos;
@@ -436,7 +443,7 @@ fn remember_slice(d: Reader&, src: const u8[:]) {
     let slen = src.len;
     if slen == 0 { return; }
     if slen >= d.window {
-        if d.history.len < d.window { d.history.resize(d.window, 0); }
+        if d.history.len < d.window { grow_zero_u8(d.history, d.window); }
         d.history[..d.window].move_from(src[slen - d.window..slen]);
         d.head = 0;
         return;

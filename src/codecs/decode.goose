@@ -145,6 +145,23 @@ fn decode(d: Decoder&, src: const u8[:], dst: u8[:]) -> i64, i64, i64 {
         if op == dst.len { return ip, op, result(DRAIN); }
         if d.phase != PAYLOAD {
             if ip == src.len { return ip, op, result(NEED_INPUT); }
+            if d.kind == GZIP && d.field.len == 0 {
+                if d.phase == FIXED_HEADER && src.len - ip >= 10
+                    && src[ip] == 31 && src[ip + 1] == 139 && src[ip + 2] == 8 && src[ip + 3] == 0 {
+                    ip += 10;
+                    d.flags = 0;
+                    d.phase = PAYLOAD;
+                    continue;
+                }
+                if d.phase == TRAILER && src.len - ip >= 8 {
+                    let crc = binary::u32le(src, ip);
+                    let size = binary::u32le(src, ip + 4);
+                    ip += 8;
+                    if crc != d.check || size != (d.reader.total_out as! u32) { return ip, op, result(CHECKSUM); }
+                    d.phase = COMPLETE;
+                    continue;
+                }
+            }
             let rc = framing(d, src[ip..ip+1]);
             ip += 1;
             if rc < 0 { return ip, op, result(rc); }

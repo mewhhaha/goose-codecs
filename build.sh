@@ -33,14 +33,14 @@ else
         45a83e203fb17405bcb92fba7d3a70066d9185286fd5cd20a0077dd0d89ac7b2
     goosew_bin="$stage/$pkg/bin/goosew"
 fi
-wtime_bin_sha=b9bbd351788a2950c55a7fa461ae84d739cc724e176c956999ea471b452260f1
+wtime_bin_sha=78011555d9bc220272d71ad465c9c01a3ae4aae817a19f49ddbeecc8a0b98341
 if [[ -n "${WTIME_AOT:-}" ]]; then
     wtime_bin="$WTIME_AOT"
-elif [[ -x "$HOME/.local/opt/wtime-v0.18.31/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.31/wtime-aot" | sha256sum --check --status; then
-    wtime_bin="$HOME/.local/opt/wtime-v0.18.31/wtime-aot"
+elif [[ -x "$HOME/.local/opt/wtime-v0.18.32/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.32/wtime-aot" | sha256sum --check --status; then
+    wtime_bin="$HOME/.local/opt/wtime-v0.18.32/wtime-aot"
 else
-    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.31/wtime-aot-v0.18.31-x86_64-unknown-linux-gnu.tar.gz" \
-        b310dfcad729d5c4c0cdd16c469e18792bfd7e09777293b744f2e0bacb71d17e
+    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.32/wtime-aot-v0.18.32-x86_64-unknown-linux-gnu.tar.gz" \
+        1caf2d09878c49c7f7d00b7786c8af81a05b22e1f743ba4a0763b56e5262b4e6
     wtime_bin="$stage/wtime-aot"
     echo "$wtime_bin_sha  $wtime_bin" | sha256sum --check --status
 fi

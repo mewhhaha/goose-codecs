@@ -14,6 +14,38 @@ and open release checks.
 
 ## Benchmarks
 
+### C70 · Codec speed work against 17 December
+
+**In release builds every decoder is at least 2.5 times faster than the
+previous revision, C69**, and encoders are at least 2.2 times faster, except
+gzip on incompressible bytes. Two costs remain, and one is fixed:
+
+* **Brotli and Zstandard output is larger on real text.** The 109,657-byte
+  DD script grew 22.9% with Brotli and 12.2% with Zstandard.
+* **Release gzip encoding of random bytes** is flat to 16% slower.
+* **Fixed: fast (`-O0`) gzip** had become up to 3 times slower because of
+  the checksum loop. `-O0` builds now use the sliced checksum again, and
+  gzip there matches or beats C69 except on random bytes in fresh processes.
+
+Median time for a 256 KiB stream with eight flushes in a warm process,
+release build, as **stock C / C69 / current** in milliseconds:
+
+| Codec | JSON lines | Runs | Text | Random | B12-like |
+|---|---:|---:|---:|---:|---:|
+| gzip encode | 0.524 / 1.204 / 0.418 | 0.435 / 0.974 / 0.324 | 0.426 / 0.976 / 0.300 | 5.569 / 5.180 / 6.007 | 0.818 / 1.483 / 0.636 |
+| gzip decode | 0.173 / 0.554 / 0.172 | 0.096 / 0.337 / 0.072 | 0.090 / 0.327 / 0.071 | 0.074 / 0.277 / 0.036 | 0.167 / 0.623 / 0.171 |
+| Brotli encode | 0.815 / 2.369 / 0.530 | 0.348 / 1.711 / 0.089 | 0.145 / 1.563 / 0.089 | 0.383 / 12.869 / 0.057 | 0.648 / 2.136 / 0.128 |
+| Brotli decode | 0.098 / 3.247 / 0.233 | 0.194 / 2.478 / 0.041 | 0.197 / 2.634 / 0.048 | 0.014 / 3.849 / 0.017 | 0.271 / 3.564 / 0.109 |
+| Zstandard encode | 0.191 / 2.054 / 0.470 | 0.068 / 1.488 / 0.114 | 0.068 / 1.476 / 0.112 | 0.195 / 1.773 / 0.110 | 0.095 / 1.804 / 0.221 |
+| Zstandard decode | 0.093 / 1.234 / 0.279 | 0.058 / 0.747 / 0.055 | 0.150 / 0.824 / 0.060 | 0.050 / 0.581 / 0.049 | 0.053 / 0.768 / 0.069 |
+
+Current beat stock C in all three trials on 17 of these 30 cases, and on
+9 of 30 when each stream starts a fresh process. Encoders use different
+strategies from stock, so compare their times together with the output
+sizes. See the [method, fast build, sizes and causes](PERFORMANCE.md#c70-current-main-against-c69)
+and [raw results](C70.tsv). The DD server comparisons below predate this
+work and were not repeated. These numbers are for e1e6653 with wtime-aot v0.18.33.
+
 ### C65 · DD memory at matching request boundaries
 
 **Release used 186.7 MiB versus stock DD’s 143.3 MiB** at the highest
@@ -185,21 +217,22 @@ without a guarantee of tail latency or sustained capacity.
 
 This separate test encodes the **109,657-byte DD JavaScript runtime**
 as one file without intermediate flushes. Both Goose builds produced the
-same lengths. On this file Goose Brotli and Zstandard produced smaller
-outputs than Node.js, while the three DEFLATE formats produced larger
-ones. File size alone says nothing about encoder speed. The reference
+same lengths. **All five Goose outputs are now larger than Node.js.** At
+C69 Brotli (27,879 bytes) and Zstandard (29,691) were smaller, before the
+[C70 speed work](PERFORMANCE.md#c70-output-size) shortened their match
+search. The DEFLATE formats did not change. File size alone says nothing about encoder speed. The reference
 script includes process startup and pipes for the Goose ELF while Node.js
 encodes in process, so only file sizes are compared here.
 
-![Encoded bytes for the same JavaScript file. Goose Brotli used 27,879 bytes versus 29,412 for Node.js. Goose Zstandard used 29,691 versus 31,197. Each DEFLATE format used 454 more bytes.](docs/benchmarks/dd-js-size.svg)
+![Encoded bytes for the same JavaScript file. Goose Brotli used 34,262 bytes versus 29,412 for Node.js. Goose Zstandard used 33,326 versus 31,197. Each DEFLATE format used 454 more bytes.](docs/benchmarks/dd-js-size.svg)
 
 | Format | Goose bytes, both builds | Node.js bytes | Stock setting |
 |---|---:|---:|---|
 | gzip | 31,665 | 31,211 | zlib level 2 |
 | Raw DEFLATE | 31,647 | 31,193 | zlib level 2 |
 | zlib | 31,653 | 31,199 | zlib level 2 |
-| Brotli | 27,879 | 29,412 | Quality 3, window 20 |
-| Zstandard | 29,691 | 31,197 | Level 2 |
+| Brotli | 34,262 | 29,412 | Quality 3, window 20 |
+| Zstandard | 33,326 | 31,197 | Level 2 |
 
 Node.js 24.22.3 supplied zlib 1.3.2.1-motley-285e94b, Brotli 1.2.1
 and Zstandard 1.5.7. Encoder windows and strategies differ. The
@@ -209,7 +242,7 @@ ratios multiplied by 109,657 and rounded to the nearest byte.
 
 ### Reproducing both comparisons
 
-Use goose-codecs `52e0bb6d186557bfcf2154f1c17a971ec4a5f43e` and DD
+For the C59 HTTP comparison use goose-codecs `52e0bb6d186557bfcf2154f1c17a971ec4a5f43e` and DD
 `ca6dff2f2a5a09cafd2ce8e27f53ab5fccdcbeae`. For HTTP, use the
 [stock build and digest](SPEC.md#c47--matched-public-gzip-and-identity-against-native-stock-dd)
 and [balanced series](SPEC.md#c52--balanced-dd-gzip-series) with
@@ -228,7 +261,7 @@ for opt in -O2 -O0 -O2 -O0 -O2 -O0; do
 done
 ```
 
-For the file measurement, run with Node.js 24.22.3 on the path. The
+For the file measurement, use current sources with Node.js 24.22.3 on the path. The
 charts and benchmark scripts live in the repository. The private source
 package includes the tables in this README.
 
@@ -242,9 +275,12 @@ done
 ## Build and run
 
 On Linux x86-64 use Bash, curl, tar, sha256sum and glibc 2.39+ for the
-build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-2
-and wtime-aot v0.14.0, then caches the archives locally. The first stage
+build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-13
+and wtime-aot v0.18.39, then caches the archives locally. The first stage
 produces a direct memory64 Wasm file. The second emits a standalone ELF.
+For `-O0` it also sets `CRC_FOLD` to false in a temporary copy of
+[support.goose](src/codecs/support.goose). Set it yourself if you build
+the library at `-O0` another way, or gzip will be slower.
 
 ```sh
 ./build.sh
@@ -283,14 +319,15 @@ Use `codecs::encoder(codecs::RAW)` for RFC 1951, `codecs::encoder(codecs::ZLIB)`
 for HTTP deflate, and `var state = codecs::Brotli {};` for br. The DEFLATE family
 accepts an optional level from -2 through 9. -2 means Huffman only, -1 selects
 level 6 and 0 stores uncompressed data. The default here is 2, matching DD.
-Use one mutable state per stream. Avoid copying it. DEFLATE uses about 450 KiB
-of state. Brotli budgets 64 KiB of pending input and about 704 KiB
-for retained match state, plus per-block scratch and caller output.
+Use one mutable state per stream. Avoid copying it. DEFLATE declares about
+420 KiB of state. Brotli declares 32 KiB of pending input and 96 KiB of
+retained match state, plus per-block scratch and caller output.
 
 Import `codecs.zstd` and use `var state = codecs::zstd();` for RFC 8878.
-Use level 1 for the fast matcher or 2 (default) or 3 for double-fast.
-Budget about 1 MiB of state per active encoder plus scratch and output.
-Flush preserves the 128 KiB history. One stream emits one checksummed
+Levels 1 and 2 (default) use the fast matcher and level 3 uses double-fast.
+Budget about 100 KiB of state per active encoder plus scratch and output.
+Flush preserves the last 33 KiB of history. The frame still declares a
+128 KiB window. One stream emits one checksummed
 frame with unknown content size and no dictionary.
 
 * Push consumes the supplied slice and may produce no bytes. The bytes are

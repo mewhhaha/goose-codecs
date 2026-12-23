@@ -33,17 +33,37 @@ else
         45a83e203fb17405bcb92fba7d3a70066d9185286fd5cd20a0077dd0d89ac7b2
     goosew_bin="$stage/$pkg/bin/goosew"
 fi
-wtime_bin_sha=3155cbf7f19d5b098cfbf6f62a8669c89e44e634bf7e99e5a38ab6d2249d92c2
+wtime_bin_sha=276648f3bf0c013aa70ec35327419267f5b91c17fea4213b4e2711d16ab07f71
 if [[ -n "${WTIME_AOT:-}" ]]; then
     wtime_bin="$WTIME_AOT"
-elif [[ -x "$HOME/.local/opt/wtime-v0.18.33/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.33/wtime-aot" | sha256sum --check --status; then
-    wtime_bin="$HOME/.local/opt/wtime-v0.18.33/wtime-aot"
+elif [[ -x "$HOME/.local/opt/wtime-v0.18.39/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.39/wtime-aot" | sha256sum --check --status; then
+    wtime_bin="$HOME/.local/opt/wtime-v0.18.39/wtime-aot"
 else
-    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.33/wtime-aot-v0.18.33-x86_64-unknown-linux-gnu.tar.gz" \
-        a1194c9dabdc6e6791ea20f54467d4c675a36ef5c734d099c8179a72f1e492fa
+    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.39/wtime-aot-v0.18.39-x86_64-unknown-linux-gnu.tar.gz" \
+        1956ca338902ad0500a88e5eae6175e3a6d82d78ddd7e0bada488abba69bd2b0
     wtime_bin="$stage/wtime-aot"
     echo "$wtime_bin_sha  $wtime_bin" | sha256sum --check --status
 fi
+
+# wtime-aot accelerates the one-byte CRC-32 loop only in -O2 output. Build -O0
+# from a tree of links whose codecs use the sliced tables. Sets $source.
+use_sliced_crc() {
+    local dir=${source%/*} tree support entry
+    support="$dir/codecs/support.goose"
+    if [[ ! -f "$support" ]] || ! grep -q '^const CRC_FOLD: bool = true;$' "$support"; then return; fi
+    dir=$(cd "$dir" && pwd)
+    tree=$(mktemp -d "$stage/source.XXXXXXXX")
+    mkdir "$tree/codecs"
+    for entry in "$dir"/* "$dir"/codecs/*; do
+        case "$entry" in
+            "$dir/codecs"|"$dir/codecs/support.goose") ;;
+            *) ln -s "$entry" "$tree/${entry#"$dir"/}" ;;
+        esac
+    done
+    sed 's/^const CRC_FOLD: bool = true;$/const CRC_FOLD: bool = false;/' \
+        "$dir/codecs/support.goose" >"$tree/codecs/support.goose"
+    source="$tree/${source##*/}"
+}
 
 if [[ $# == 0 ]]; then set -- encode; fi
 for target in "$@"; do
@@ -52,6 +72,7 @@ for target in "$@"; do
         /*.goose) source="$target"; target=${source##*/}; target=${target%.goose} ;;
         *) echo "expected encode, frames, decode or absolute .goose path" >&2; exit 2 ;;
     esac
+    if [[ "$opt" == -O0 ]]; then use_sliced_crc; fi
     "$goosew_bin" "$source" --target wasm-direct \
         --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
     "$wtime_bin" "build/$target.wasm" --backend x64 --guard-pages -o "build/$target.elf"

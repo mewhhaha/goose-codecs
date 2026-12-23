@@ -11,7 +11,8 @@ import time
 root = Path(__file__).resolve().parents[1]
 targets = sys.argv[1:] or ["encode", "frames", "decode"]
 tools = {"build.sh", "bash", "dirname", "uname", "mkdir", "mktemp", "sha256sum", "tar",
-         "gzip", "goosew", "wtime-aot", "rm", "curl", "mv"}
+         "gzip", "goosew", "wtime-aot", "rm", "curl", "mv",
+         "grep", "ln", "sed"}
 with tempfile.TemporaryDirectory() as work:
     log = Path(work) / "trace"
     started = time.monotonic()

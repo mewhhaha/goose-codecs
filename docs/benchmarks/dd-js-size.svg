@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="547" viewBox="0 0 960 547" role="img" aria-labelledby="title description">
 <title id="title">DD web runtime · Encoded size</title>
-<desc id="description">Single file with no intermediate flushes. gzip Goose 31,665 bytes, Node.js 31,211 bytes. Raw DEFLATE Goose 31,647 bytes, Node.js 31,193 bytes. zlib Goose 31,653 bytes, Node.js 31,199 bytes. Brotli Goose 27,879 bytes, Node.js 29,412 bytes. Zstandard Goose 29,691 bytes, Node.js 31,197 bytes.</desc>
+<desc id="description">Single file with no intermediate flushes. gzip Goose 31,665 bytes, Node.js 31,211 bytes. Raw DEFLATE Goose 31,647 bytes, Node.js 31,193 bytes. zlib Goose 31,653 bytes, Node.js 31,199 bytes. Brotli Goose 34,262 bytes, Node.js 29,412 bytes. Zstandard Goose 33,326 bytes, Node.js 31,197 bytes.</desc>
 <rect width="960" height="547" rx="16" fill="#0b1830"/>
 <g font-family="DejaVu Sans, Arial, sans-serif" fill="#f4f8ff">
 <text x="27" y="38" text-anchor="start" font-weight="700" font-size="25" fill="#f4f8ff">DD web runtime · Encoded size</text>
@@ -42,16 +42,16 @@
 <path d="M27 330 H934" stroke="#30455f"/>
 <text x="27" y="378" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">Brotli</text>
 <text x="278" y="362" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
-<rect x="295" y="342" width="411.215" height="24" rx="4" fill="#36e4ff"/>
-<text x="932" y="361" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">27,879</text>
+<rect x="295" y="342" width="505.365" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="361" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">34,262</text>
 <text x="278" y="394" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
 <rect x="295" y="374" width="433.827" height="24" rx="4" fill="#ffad45"/>
 <text x="932" y="393" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">29,412</text>
 <path d="M27 413 H934" stroke="#30455f"/>
 <text x="27" y="461" text-anchor="start" font-weight="700" font-size="17" fill="#f4f8ff">Zstandard</text>
 <text x="278" y="445" text-anchor="end" font-weight="700" font-size="17" fill="#36e4ff">Goose</text>
-<rect x="295" y="425" width="437.942" height="24" rx="4" fill="#36e4ff"/>
-<text x="932" y="444" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">29,691</text>
+<rect x="295" y="425" width="491.558" height="24" rx="4" fill="#36e4ff"/>
+<text x="932" y="444" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">33,326</text>
 <text x="278" y="477" text-anchor="end" font-weight="700" font-size="17" fill="#ffad45">Node.js</text>
 <rect x="295" y="457" width="460.156" height="24" rx="4" fill="#ffad45"/>
 <text x="932" y="476" text-anchor="end" font-weight="700" font-size="18" fill="#f4f8ff">31,197</text>

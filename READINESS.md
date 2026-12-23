@@ -10,7 +10,7 @@ the source distribution.
 |---|---|---|
 | Source distribution | C58 detached application, exact manifest, data tables, license inventory and two identical builds of the archive | Private source only. No signing, binary distribution or compatibility promise for internal APIs. |
 | Candidate build | tests/audit.py traces direct memory64 Wasm and x64 native AOT. Each ELF must have a load segment, no interpreter and no dynamic segment. | Build tools have host dependencies. Other architectures and tool revisions are unverified. |
-| DEFLATE, zlib, gzip | C1–3, C6, C14, C58 and C59 use independent encode and decode with chunk and flush boundaries | C59 adds 256 KiB per resident DEFLATE writer. HTTP deflate means zlib. One gzip member. No preset dictionary or verified >4 GiB input. |
+| DEFLATE, zlib, gzip | C1–3, C6, C14, C58 and C59 use independent encode and decode with chunk and flush boundaries | A resident DEFLATE writer declares about 420 KiB. HTTP deflate means zlib. One gzip member. No preset dictionary or verified >4 GiB input. |
 | Brotli | C4 and C16, stock decoder, dictionary and WOFF2 payload fixtures | Encoder uses WBITS=16. Standard decoder windows 10–24. No external dictionary or whole-font implementation. |
 | Zstandard | C5, C17 and C19 validate compressed blocks, frame checksums and bounded sequences | One frame and 8 MiB window by default. Explicit sequence limits up to 65536 frames and 64 MiB. No external dictionary. |
 | Streaming and memory | C6–7 and C14–19 check flush visibility, rejection, truncation, cancellation and RSS on named fixtures | Drain each output. Decoder plaintext stays provisional until EOF and successful finish. No guarantee for arbitrary caller retention or simultaneous bodies. |

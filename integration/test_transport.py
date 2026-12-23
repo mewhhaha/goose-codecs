@@ -76,6 +76,10 @@ def paired(gates):
 if __name__ == "__main__":
     checkout = paired("C24 and C26")
     if checkout:
+        # Workers inherit stdin, and the pinned check rejects any socket they
+        # hold. Some runners supply a socket as stdin.
+        with open(os.devnull) as null:
+            os.dup2(null.fileno(), 0)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             check(work / "control", checkout)

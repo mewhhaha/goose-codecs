@@ -50,11 +50,11 @@ jobs:
         run: |
           .venv/bin/python integration/test_transport.py
           .venv/bin/python integration/test_guest_stream.py
-      - run: echo '::notice::C25, C27 and C30 NOT RUN here. Requires private goose-linux and Debian oracles. See SPEC.md.'
+      - run: echo '::notice::C25, C27 and C30 run in paired.yml, not here.'
       - run: .venv/bin/python integration/bench_dd.py
       - run: .venv/bin/python integration/test_pen.py
-      - name: Record private compatibility gate
-        run: echo '::notice::C15 NOT RUN here. Requires a separate private goose-https checkout. See SPEC.md.'
+      - name: Record paired compatibility gate
+        run: echo '::notice::C15 run in paired.yml, not here.'
       - name: Check restored stream prerequisites
         env:
           GOOSE_REQUIRE_NATIVE_DD: ${{ vars.GOOSE_REQUIRE_NATIVE_DD || '0' }}
@@ -75,7 +75,7 @@ jobs:
           if .venv/bin/python3 integration/bench_gzip.py . . . --series >series.log 2>&1; then exit 1; fi
           grep -F -- "--series requires --compare and --native-stock" series.log
           case "$GOOSE_REQUIRE_NATIVE_DD" in
-            0) echo '::notice::C47 and C52 through C56 matched native stock comparison NOT RUN.' ;;
+            0) echo '::notice::C47 and C52 through C56 matched native stock comparison run in paired.yml, not here.' ;;
             1) test "$GOOSE_REQUIRE_RESTORED" = 1
                test -f "${GOOSE_NATIVE_DD:?pinned native stock DD required}"
                git cat-file -e 34e13266129ea08cb85f74ec1de9fe791c34f098:src/codecs
@@ -83,7 +83,7 @@ jobs:
             *) exit 1 ;;
           esac
           case "$GOOSE_REQUIRE_RESTORED" in
-            0) echo '::notice::C32, C33 and C37–C43, C45 and C44 public route NOT RUN. Requires private Linux and SQLite checkouts and pinned stock DD.' ;;
+            0) echo '::notice::C32, C33 and C37–C43, C45 and C44 public route run in paired.yml, not here.' ;;
             1)
               set -- "${GOOSE_LINUX:?private host required}" "${GOOSE_SQLITE:?private SQLite required}" "${GOOSE_STOCK_DD:?stock server required}"
               .venv/bin/python integration/test_restored.py "$@"
@@ -120,7 +120,7 @@ jobs:
             grep -F "REQUIRED usage" producer.log
           done
           case "$GOOSE_REQUIRE_HTTPS_WIRE" in
-            0) echo '::notice::C34 TLS replay NOT RUN. Requires pinned private goose-https and goose-linux.' ;;
+            0) echo '::notice::C34 TLS replay run in paired.yml, not here.' ;;
             1) : "${GOOSE_HTTPS:?private HTTPS checkout required}" ;;
             *) exit 1 ;;
           esac
@@ -133,7 +133,7 @@ jobs:
               .venv/bin/python integration/https_wire.py "$GOOSE_HTTPS" "$records" "$profile"
             fi
           else
-            echo '::notice::C34 producer NOT RUN. Requires private goose-linux.'
+            echo '::notice::C34 producer run in paired.yml, not here.'
           fi
       - name: Check native guest delivery and mixed workload prerequisites
         env:
@@ -149,7 +149,7 @@ jobs:
           if .venv/bin/python3 integration/bench_mixed.py >mixed.log 2>&1; then exit 1; fi
           grep -F 'required' mixed.log
           case "$GOOSE_REQUIRE_LINUX:$GOOSE_REQUIRE_MIXED" in
-            0:0) echo '::notice::C36 and C48 through C50 NOT RUN. Requires private goose-linux and pinned stock DD.' ;;
+            0:0) echo '::notice::C36 and C48 through C50 run in paired.yml, not here.' ;;
             1:0|0:1|1:1)
               .venv/bin/python3 integration/test_native_stream.py "${GOOSE_LINUX:?private Linux checkout required}"
               .venv/bin/python3 integration/test_native_stream.py --routed "$GOOSE_LINUX"
@@ -158,7 +158,7 @@ jobs:
               if [ "$GOOSE_REQUIRE_MIXED" = 1 ]; then
                 .venv/bin/python3 integration/bench_mixed.py "$GOOSE_LINUX" --oracle "${GOOSE_STOCK_DD:?pinned stock DD required}"
               else
-                echo '::notice::C36 mixed comparison NOT RUN. Requires stock DD.'
+                echo '::notice::C36 mixed comparison run in paired.yml, not here.'
               fi ;;
             *) exit 1 ;;
           esac

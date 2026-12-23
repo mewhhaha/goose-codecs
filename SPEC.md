@@ -233,8 +233,8 @@ pinned goose-linux TCP transport, explicit roots and loopback TLS 1.3.
 Install patch, OpenSSL, GCC
 and libcurl 8.14.1 development headers for the independent DD reference.
 Only the reference and its separate fallback process are compiled with GCC. Both direct-AOT profiles verify ELF headers.
-The private checkout is unavailable to ordinary single-repo CI. CI records
-this missing gate explicitly. A C14 pass cannot establish C15.
+The ordinary single-repo CI job does not run it. The
+[paired workflow](#c70--paired-gates-in-ci) does. A C14 pass cannot establish C15.
 
 The staged worker drains each pending compressed batch into 4 KiB output
 slices before accepting another TLS record. DD requires a complete response,
@@ -609,7 +609,9 @@ the standard public CompiledWasm path, which needs no native guest
 extension. An optional --oracle accepts only the exact SHA256-pinned
 reference build recorded in the script. The stock process uses a
 disposable data directory, a fresh local control token and loopback
-listeners. No stock binary or generated guest is distributed.
+listeners. No stock binary or generated guest is distributed. The recorded
+digest requires static SQLite, as in C47. Use `integration/build_stock.sh
+control` in the [C70](#c70--paired-gates-in-ci) container to reproduce it.
 
 The candidate loads the same generated dd_fetch guest via L22. The
 guest SHA256 is 3966150bd2cb96da0a7b62665a834c0435073ee0280e0a35d7a519762b56f4ae.
@@ -2797,3 +2799,33 @@ Run tests/test_stream.py in both profiles. The native stock zlib comparison,
 phase attribution, admission and restored DD tests in the repository's
 [performance gate](PERFORMANCE.md#c69-direct-writer-construction) qualify
 different costs. The C oracle is never a package or candidate dependency.
+
+## C70 — Paired gates in CI
+
+The sibling repositories are public, so `.github/workflows/paired.yml` runs
+the gates that test.yml leaves out. It needs no credential or repository
+variable. Each job checks out full sibling histories, and every script still
+selects its own pinned revision.
+
+Both stock DD servers build in the digest-pinned `buildpack-deps:trixie`
+image. `integration/build_stock.sh control` and `native` reproduce the 38ab9ebc
+and 66bd5d60 digests exactly. Both need static SQLite, so the script removes
+the image's shared `libsqlite3.so` link. The build tolerates the image's newer
+OpenSSL 3.5.10, since the result is byte-identical. Builds take about eight
+minutes and are cached by script content.
+
+`integration/paired.sh` runs one suite for the profile in GOOSE_OPT:
+
+| Suite | Gates | Inputs |
+|---|---|---|
+| `linux` | C15, C24–C27, C29, C30, C34–C36, C48–C50 | GOOSE_LINUX, GOOSE_HTTPS, GOOSE_STOCK_DD |
+| `restored` | C32, C33, C37–C45 | GOOSE_LINUX, GOOSE_SQLITE, GOOSE_STOCK_DD |
+| `gzip` | C47, C52–C56 | the `restored` inputs and GOOSE_NATIVE_DD |
+
+Timings print for reference. They have no pass threshold, and hosted runners
+are too noisy to compare against the recorded series. The pre-L28 baseline in
+C33 stays manual.
+
+The transport gate now detaches standard input. Workers inherit it, and the
+pinned check fails if a worker holds any socket, so a runner that supplies a
+socket as standard input failed C26.

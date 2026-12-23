@@ -1,0 +1,96 @@
+name: Paired integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  stock:
+    name: Stock DD (${{ matrix.server }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: buildpack-deps:trixie@sha256:9ee2912b56201d736f585ef31f2ded84cd003b072c500d771d754d02c7f66dcc
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [control, native]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: cache
+        with:
+          path: stock/${{ matrix.server }}
+          key: stock-dd-${{ matrix.server }}-${{ hashFiles('integration/build_stock.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: integration/build_stock.sh ${{ matrix.server }} "$RUNNER_TEMP/dd" stock/${{ matrix.server }}
+  paired:
+    name: ${{ matrix.suite }} ${{ matrix.opt }}
+    needs: stock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: buildpack-deps:trixie@sha256:9ee2912b56201d736f585ef31f2ded84cd003b072c500d771d754d02c7f66dcc
+      options: --init
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [linux, restored, gzip]
+        opt: ['-O0', '-O2']
+    env:
+      GOOSE_OPT: ${{ matrix.opt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          repository: mewhhaha/goose-linux
+          path: siblings/goose-linux
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.suite == 'linux'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          repository: mewhhaha/goose-https
+          path: siblings/goose-https
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.suite != 'linux'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          repository: mewhhaha/goose-sqlite
+          path: siblings/goose-sqlite
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: stock/control
+          key: stock-dd-control-${{ hashFiles('integration/build_stock.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.suite == 'gzip'
+        with:
+          path: stock/native
+          key: stock-dd-native-${{ hashFiles('integration/build_stock.sh') }}
+          fail-on-cache-miss: true
+      - name: Install test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends strace python3-pip
+          python3 -m pip install --target "$RUNNER_TEMP/python" -r tests/requirements.txt
+          echo "PYTHONPATH=$RUNNER_TEMP/python" >> "$GITHUB_ENV"
+          git config --global --add safe.directory '*'
+      - name: Run paired gates
+        run: |
+          root=$PWD
+          export GOOSE_LINUX=$root/siblings/goose-linux GOOSE_SQLITE=$root/siblings/goose-sqlite
+          export GOOSE_HTTPS=$root/siblings/goose-https
+          export GOOSE_STOCK_DD=$root/stock/control GOOSE_NATIVE_DD=$root/stock/native
+          integration/paired.sh ${{ matrix.suite }}

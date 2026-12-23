@@ -2701,11 +2701,15 @@ to address there. No compiler, Linux, DD or deployment changes here.
 
 ## C67 — Can the DD standalone linker replay C65?
 
-**Blocked at the private embedding ABI in both profiles.** Keep C65's
-measurements. Changing only the bootstrap reproduced the entire C65
-static ELF byte for byte. Changing to DD's staged linker failed before
-a second server existed. There is no matched comparison of executable
-PSS, throughput, p95 or gzip bytes against stock for that change.
+**Yes, with one restored binding.** DD's unmodified staged linker still
+rejects the C65 module at the private embedding ABI in both profiles.
+[C67.diff](docs/experiments/C67.diff) adds the missing line to its pinned
+wtime tree. The same C65 modules then link and serve the full workload.
+In release the DD-linked server peaks 10,160 to 10,170 KiB lower in PSS
+under gzip. The runs show no consistent throughput or p95 difference.
+See [the comparison](#c67-comparison). Changing only the bootstrap
+reproduced the entire C65 static ELF byte for byte. C65's own
+measurements stand.
 
 [C67.tsv](C67.tsv) records local Linux x86-64 artifact SHA256s, file
 sizes in bytes and exit status for each link. A dash means no output.
@@ -2780,9 +2784,108 @@ returns before the standalone entry point.
 Decoding the import and type sections found 24 distinct `env.wt_c_*`
 signatures in C65 and the same set minus `wt_c_describe(i64,i64) -> ()`
 in DD. The C65 x64 binding emits `store_describe`. DD's pinned binding
-lacks that operation. The next comparison requires a trusted emitter
-supporting the original descriptor semantics on these same inputs.
-Rebuilding a different server would change the workload.
+lacks that operation. wtime dropped the import and its binding between
+the two pins. Its loader now declares `store_get_desc` instead.
+`store_describe` itself is identical in both trees and still serves the
+AOT runner, so C67.diff only restores the dispatch line. New modules
+do not emit the import. Keep the patch in disposable trees. Neither wtime
+nor DD needs it for a current build.
+
+### C67 relink
+
+Work in the disposable DD checkout above. Retain the composed `wt` tree
+beside `result`. In a copy of that tree, with `$OPT` set to the profile,
+`$GOOSEW` to v2026.6-2 and `$BOOT17` to the bootstrap above:
+
+```sh
+patch -p1 -i "$CODECS/docs/experiments/C67.diff"
+GOOSEW_DAEMON=0 python3 - "$GOOSEW" "$OPT" <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import build
+build.build_goose(sys.argv[1], "src/c_api_link.goose",
+    ["--target", "wasm-direct", "--wasm-memory64", "--wasm-max-pages", "4194304",
+     "--cache-dir", "../relink-cache", sys.argv[2], "-o", "../patched.wasm"])
+PY
+cd ..
+"$BOOT17" patched.wasm --backend x64 -o patched
+chmod 700 patched
+cp "$DD_WASM" worker.wasm
+cp "$C65_WASM" native.wasm
+./patched --allow-files . -- worker.wasm worker.elf
+cmp worker.elf "$DD_ELF"
+./patched --allow-files . -- native.wasm cross.elf
+chmod 700 cross.elf
+```
+
+The `97083c2+C67.diff` rows in C67.tsv record the results. The patched
+linker reproduces DD's own server byte for byte, so the added line changes
+nothing for a module without the import. An unpatched rebuild in the same
+tree still failed on `wt_c_describe`. On this host all four input modules,
+all four driver modules, the C65 linkers and the four original server ELFs
+matched their recorded SHA256s. The unpatched DD linker ELFs had the
+recorded sizes but different digests (`c14ed3e9…` fast, `06767bc9…` release)
+from the same driver Wasm and bootstrap. The cause was not investigated.
+
+### C67 comparison
+
+[linker_replay.py](integration/linker_replay.py) serves the same backup
+from the original C65 ELF, the DD-linked ELF and native stock DD. It
+reuses the C64 traffic and C65 memory instruments with their wire checks.
+`$BUILD` is the retained C65 build directory holding `linux` and `native`.
+
+```sh
+for mode in traffic c65link restored; do
+  GOOSEW_DAEMON=0 GOOSE_OPT=$OPT taskset -c 0,1 python3 -B integration/linker_replay.py \
+    "$mode" "$BUILD" "$CROSS_ELF" "$STOCK_DD" "$NATIVE_STOCK" || exit 1
+done
+```
+
+Local run of 2026-12-23 on a four-CPU Intel Xeon at 2.30 GHz, CPUs 0,1,
+one profile at a time with nothing else scheduled. **The stock servers
+here are not the pinned Debian builds.** Debian's archive was unreachable,
+so both were built from the same DD archive with GCC 14.2.0 on Ubuntu 24.04
+and its shared SQLite 3.45.1. Their SHA256s are `776bfab1…` (control) and
+`34ff28ac…` (native). Compare columns within these tables, not with C64
+or C65 timings.
+
+[Traffic](C67-traffic.tsv) pools three trials per profile. Each entry is
+**DD-linked / C65-linked / stock** for two clients and 720 checked
+responses per server. CPU and p95 are ranges over trials.
+
+| Profile | Coding | Requests/s | Median CPU ms | p95 ms |
+|---|---|---:|---:|---:|
+| Fast | gzip | 127.31 / 129.86 / 160.09 | 10.1–11.2 / 10.5–11.4 / 7.8–8.4 | 17.6–18.9 / 17.9–19.2 / 13.8–14.7 |
+| Fast | identity | 648.62 / 648.13 / 704.47 | 1.43–1.52 / 1.42–1.62 / 1.34–1.66 | 3.41–3.46 / 3.40–3.46 / 3.24–3.30 |
+| Release | gzip | 168.09 / 165.82 / 160.70 | 7.4–9.2 / 7.8–8.9 / 8.0–9.0 | 13.4–14.3 / 13.6–15.2 / 13.8–14.9 |
+| Release | identity | 626.80 / 625.28 / 688.29 | 1.43–1.70 / 1.49–1.68 / 1.42–1.68 | 3.33–4.17 / 3.36–3.98 / 3.11–3.79 |
+
+Every gzip response was 262,284 bytes. Both linked servers returned
+the same bytes, and stock differed only in the gzip OS byte.
+
+[Memory](C67-memory.tsv) uses two launches per linker, in opposite order.
+Values are KiB from the first run. The second was within 60 KiB for
+both linked servers and within 1,100 for stock.
+
+| Profile | Linker | ELF bytes | Ready PSS | Gzip peak PSS | Drained file executable PSS |
+|---|---|---:|---:|---:|---:|
+| Fast | C65 | 20281068 | 113606 | 162213 | 16677 |
+| Fast | DD | 19429340 | 108306 | 157518 | 12006 |
+| Release | C65 | 58927068 | 142394 | 191753 | 47481 |
+| Release | DD | 55224524 | 133196 | 181593 | 37339 |
+
+The saving is file-backed executable memory: 4,671 KiB fast and 10,142
+release. Anonymous and shared PSS moved by less than 40 KiB. Gzip peak
+private memory did not fall and rose by 1,768 KiB in fast. The release
+gap to this stock server narrows from about 40.8 to 30.5 MiB of gzip peak
+PSS. The C65 anonymous and shared gap is untouched.
+
+The two linkers differ by a whole wtime revision and DD's staged edits.
+This does not identify which code generation change saved the pages.
+Moving the restored server's build to the newer wtime pin is the way to
+adopt the saving, and it would regenerate the module as well. Run the
+full restored gates on that build. This replay covers only the stream
+workload.
 
 ## C68 — Runtime comparisons
 

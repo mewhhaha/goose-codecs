@@ -25,8 +25,8 @@ encoders.
 
 Run from the root with Linux x86-64, Python 3.12+, Node **24.22.3**, strace
 and the [README build prerequisites](README.md). [build.sh](build.sh) checks
-both download digests, requires goosew v2026.6-2 direct memory64 Wasm and uses
-wtime-aot v0.14.0 x64. No alternative compiler is selected. Audit traces child
+both download digests, requires goosew v2026.6-13 direct memory64 Wasm and uses
+wtime-aot v0.18.39 x64. No alternative compiler is selected. Audit traces child
 processes and native source/object opens and requires static ELF headers.
 It does not audit the prebuilt tools' implementation.
 

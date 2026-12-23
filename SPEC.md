@@ -25,8 +25,8 @@ encoders.
 
 Run from the root with Linux x86-64, Python 3.12+, Node **24.22.3**, strace
 and the [README build prerequisites](README.md). [build.sh](build.sh) checks
-both download digests, requires goosew v2026.6-2 direct memory64 Wasm and uses
-wtime-aot v0.14.0 x64. No alternative compiler is selected. Audit traces child
+both download digests, requires goosew v2026.6-13 direct memory64 Wasm and uses
+wtime-aot v0.18.33 x64 with guard pages. No alternative compiler is selected. Audit traces child
 processes and native source/object opens and requires static ELF headers.
 It does not audit the prebuilt tools' implementation.
 
@@ -55,6 +55,9 @@ generators create fixtures in memory, including empty streams, single-byte
 pushes, empty flushes, random data and 64 KiB boundaries.
 
 ## Baseline
+
+This is the first recorded baseline, kept for history. [C70](#c70--current-main-against-c69)
+measures current main.
 
 Linux 6.18 x64, Debian 13, AMD EPYC 9V74. Traced builds of both programs with
 downloaded archives and fresh tool directories took 0.72 s at -O0 and 0.77 s
@@ -2797,3 +2800,24 @@ Run tests/test_stream.py in both profiles. The native stock zlib comparison,
 phase attribution, admission and restored DD tests in the repository's
 [performance gate](PERFORMANCE.md#c69-direct-writer-construction) qualify
 different costs. The C oracle is never a package or candidate dependency.
+
+## C70 — Current main against C69
+
+Commits 7204671 through e1e6653 changed every encoder and decoder and moved
+the pins to goosew v2026.6-13 and wtime-aot v0.18.33. The [measured results](PERFORMANCE.md#c70-current-main-against-c69)
+compare them with 13e8c89 built by its own pins (v2026.6-2 and v0.14.0).
+
+| Contract | State at e1e6653 |
+|---|---|
+| Wire formats | Independent decoders accept every output in both profiles. C1–C8 tests pass. |
+| DEFLATE, zlib and gzip bytes | Gzip bytes are identical to C69 on all five fixtures. Lengths of all three formats match on the DD script. |
+| Brotli bytes | Changed at 7204671. An 8,192-entry hash table without chains replaces the 65,536-entry chained search. WBITS stays 16. |
+| Zstandard bytes | Changed at 7204671 and again in later commits through e1e6653. Level 2 now uses the fast matcher, which C69 used only for level 1. Encoder history is 33 KiB, down from 128 KiB. The frame still declares a 128 KiB window. |
+| Encoder state | Declared fields total about 420 KiB for DEFLATE, 128 KiB for Brotli and 100 KiB for Zstandard. |
+
+The size changes are regressions under the [decision rule](PERFORMANCE.md#decision-rule),
+which requires preserved output or a separate speed and size comparison.
+Fast gzip fails the rule's comparison against the previous build.
+The restored DD series was not run. It needs the two stock DD binaries and
+a goose-linux history containing `5e710ba`, so C64 and C69 remain the last
+server measurements. Do not apply C70 stream results to that server.

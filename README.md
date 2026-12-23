@@ -275,7 +275,7 @@ done
 
 On Linux x86-64 use Bash, curl, tar, sha256sum and glibc 2.39+ for the
 build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-13
-and wtime-aot v0.18.33, then caches the archives locally. The first stage
+and wtime-aot v0.18.39, then caches the archives locally. The first stage
 produces a direct memory64 Wasm file. The second emits a standalone ELF.
 
 ```sh

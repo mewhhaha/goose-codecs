@@ -234,6 +234,9 @@ before them, `13e8c89a` (C69).
 
 ### Verdict
 
+These results are for e1e6653. The fast gzip loss was fixed afterwards. See
+[the fix](#c70-fix-for-fast-gzip).
+
 * **Release (`-O2`): 29 of 30 cases beat C69** in p50, p95 and throughput in
   all three trials, warm and fresh. The exception is gzip encoding of
   random bytes, at 6.007 against 5.180 ms warm and level when fresh.
@@ -337,8 +340,31 @@ nothing else changed, removed the loss. Warm p50 in ms over 21 rotations:
 | Encode text | 1.149 | 0.662 | 0.917 |
 | Encode random | 6.927 | 6.249 | 6.193 |
 
-The fix belongs either in wtime-aot, by recognizing the `-O0` form of the
-loop, or here, by keeping the sliced tables. Neither is part of this change.
+### C70 fix for fast gzip
+
+wtime-aot does not match the `-O0` loop because goosew leaves a bounds check
+on the table index in it. No source form tried removed that check, so
+[support.goose](src/codecs/support.goose) now has both checksums behind the
+constant `CRC_FOLD`. build.sh sets it to false for `-O0` builds.
+
+Same method with 20 observations in each of three trials, both Goose
+revisions after C69 on wtime-aot v0.18.39. Median p50 in milliseconds as
+**C69 / main before the fix (26bc15f) / fixed**:
+
+| Fast gzip | JSON lines | Runs | Text | Random | B12-like |
+|---|---:|---:|---:|---:|---:|
+| Encode, warm | 1.126 / 1.314 / 0.778 | 0.801 / 1.140 / 0.605 | 0.827 / 1.132 / 0.604 | 5.641 / 6.247 / 5.651 | 1.327 / 1.460 / 0.924 |
+| Decode, warm | 0.457 / 0.897 / 0.390 | 0.312 / 0.805 / 0.287 | 0.312 / 0.803 / 0.289 | 0.247 / 0.765 / 0.252 | 0.820 / 0.959 / 0.592 |
+| Encode, fresh | 1.471 / 1.662 / 1.191 | 1.116 / 1.499 / 0.890 | 1.096 / 1.457 / 0.903 | 5.768 / 6.656 / 6.076 | 1.681 / 1.839 / 1.272 |
+| Decode, fresh | 0.510 / 0.953 / 0.438 | 0.330 / 0.826 / 0.338 | 0.349 / 0.818 / 0.335 | 0.300 / 0.814 / 0.296 | 0.611 / 0.994 / 0.466 |
+
+The fixed build beat 26bc15f in p50, p95 and throughput in every trial for all
+ten decode cases and for encoding other than text when fresh and random bytes,
+which won two of three. Against C69 it had the lower or equal p50 in 16 of
+the 20 cases. Fresh encoding of random bytes is still about 5% slower.
+At `-O2` the driver ELF kept its size, and gzip and Zstandard timings
+showed no consistent change. Reproduce the before and after arms with
+`tests/revision_cost.py --base 26bc15f --opts=-O0`.
 
 ### C70 output size
 

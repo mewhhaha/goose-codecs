@@ -2920,7 +2920,9 @@ compare them with 13e8c89 built by its own pins (v2026.6-2 and v0.14.0).
 
 The size changes are regressions under the [decision rule](PERFORMANCE.md#decision-rule),
 which requires preserved output or a separate speed and size comparison.
-Fast gzip fails the rule's comparison against the previous build.
+Fast gzip also failed the rule's comparison at e1e6653. `-O0` builds now use
+the sliced CRC-32, which [removes that loss](PERFORMANCE.md#c70-fix-for-fast-gzip).
+The checksum value and wire bytes are unchanged.
 The restored DD series was not run. It needs the two stock DD binaries and
 a goose-linux history containing `5e710ba`, so C64 and C69 remain the last
 server measurements. Do not apply C70 stream results to that server.

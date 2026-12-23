@@ -14,17 +14,18 @@ and open release checks.
 
 ## Benchmarks
 
-### C70 · Current main against 17 December
+### C70 · Codec speed work against 17 December
 
 **In release builds every decoder is at least 2.5 times faster than the
 previous revision, C69**, and encoders are at least 2.2 times faster, except
-gzip on incompressible bytes. Three things got worse:
+gzip on incompressible bytes. Two costs remain, and one is fixed:
 
-* **Fast (`-O0`) gzip decoding is 1.2 to 3 times slower**, and fast gzip
-  encoding is up to 1.4 times slower. The cause is the checksum loop.
 * **Brotli and Zstandard output is larger on real text.** The 109,657-byte
   DD script grew 22.9% with Brotli and 12.2% with Zstandard.
 * **Release gzip encoding of random bytes** is flat to 16% slower.
+* **Fixed: fast (`-O0`) gzip** had become up to 3 times slower because of
+  the checksum loop. `-O0` builds now use the sliced checksum again, and
+  gzip there matches or beats C69 except on random bytes in fresh processes.
 
 Median time for a 256 KiB stream with eight flushes in a warm process,
 release build, as **stock C / C69 / current** in milliseconds:
@@ -43,7 +44,7 @@ Current beat stock C in all three trials on 17 of these 30 cases, and on
 strategies from stock, so compare their times together with the output
 sizes. See the [method, fast build, sizes and causes](PERFORMANCE.md#c70-current-main-against-c69)
 and [raw results](C70.tsv). The DD server comparisons below predate this
-work and were not repeated.
+work and were not repeated. These numbers are for e1e6653 with wtime-aot v0.18.33.
 
 ### C65 · DD memory at matching request boundaries
 
@@ -277,6 +278,9 @@ On Linux x86-64 use Bash, curl, tar, sha256sum and glibc 2.39+ for the
 build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-13
 and wtime-aot v0.18.39, then caches the archives locally. The first stage
 produces a direct memory64 Wasm file. The second emits a standalone ELF.
+For `-O0` it also sets `CRC_FOLD` to false in a temporary copy of
+[support.goose](src/codecs/support.goose). Set it yourself if you build
+the library at `-O0` another way, or gzip will be slower.
 
 ```sh
 ./build.sh

@@ -45,6 +45,26 @@ else
     echo "$wtime_bin_sha  $wtime_bin" | sha256sum --check --status
 fi
 
+# wtime-aot accelerates the one-byte CRC-32 loop only in -O2 output. Build -O0
+# from a tree of links whose codecs use the sliced tables. Sets $source.
+use_sliced_crc() {
+    local dir=${source%/*} tree support entry
+    support="$dir/codecs/support.goose"
+    if [[ ! -f "$support" ]] || ! grep -q '^const CRC_FOLD: bool = true;$' "$support"; then return; fi
+    dir=$(cd "$dir" && pwd)
+    tree=$(mktemp -d "$stage/source.XXXXXXXX")
+    mkdir "$tree/codecs"
+    for entry in "$dir"/* "$dir"/codecs/*; do
+        case "$entry" in
+            "$dir/codecs"|"$dir/codecs/support.goose") ;;
+            *) ln -s "$entry" "$tree/${entry#"$dir"/}" ;;
+        esac
+    done
+    sed 's/^const CRC_FOLD: bool = true;$/const CRC_FOLD: bool = false;/' \
+        "$dir/codecs/support.goose" >"$tree/codecs/support.goose"
+    source="$tree/${source##*/}"
+}
+
 if [[ $# == 0 ]]; then set -- encode; fi
 for target in "$@"; do
     case "$target" in
@@ -52,6 +72,7 @@ for target in "$@"; do
         /*.goose) source="$target"; target=${source##*/}; target=${target%.goose} ;;
         *) echo "expected encode, frames, decode or absolute .goose path" >&2; exit 2 ;;
     esac
+    if [[ "$opt" == -O0 ]]; then use_sliced_crc; fi
     "$goosew_bin" "$source" --target wasm-direct \
         --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
     "$wtime_bin" "build/$target.wasm" --backend x64 --guard-pages -o "build/$target.elf"

@@ -23,24 +23,24 @@ unpack() {
     tar -xzf "$archive" -C "$stage"
 }
 
-pkg=goose-to-wasm-v2026.6-13-linux-x64
+pkg=goose-to-wasm-v2026.6-20-linux-x64
 if [[ -n "${GOOSEW:-}" ]]; then
     goosew_bin="$GOOSEW"
 elif [[ -x "$HOME/.local/opt/$pkg/bin/goosew" ]]; then
     goosew_bin="$HOME/.local/opt/$pkg/bin/goosew"
 else
-    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-13/$pkg.tar.gz" \
-        45a83e203fb17405bcb92fba7d3a70066d9185286fd5cd20a0077dd0d89ac7b2
+    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-20/$pkg.tar.gz" \
+        c354a565381baf6db98931e118c3edc817a9a3ba312c9a41d1fac07ed6f736c7
     goosew_bin="$stage/$pkg/bin/goosew"
 fi
-wtime_bin_sha=276648f3bf0c013aa70ec35327419267f5b91c17fea4213b4e2711d16ab07f71
+wtime_bin_sha=0223e908c11184cc629f656d4bbcf7862a2909ecab120962f88df45bdf666891
 if [[ -n "${WTIME_AOT:-}" ]]; then
     wtime_bin="$WTIME_AOT"
-elif [[ -x "$HOME/.local/opt/wtime-v0.18.39/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.39/wtime-aot" | sha256sum --check --status; then
-    wtime_bin="$HOME/.local/opt/wtime-v0.18.39/wtime-aot"
+elif [[ -x "$HOME/.local/opt/wtime-v0.18.40/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.40/wtime-aot" | sha256sum --check --status; then
+    wtime_bin="$HOME/.local/opt/wtime-v0.18.40/wtime-aot"
 else
-    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.39/wtime-aot-v0.18.39-x86_64-unknown-linux-gnu.tar.gz" \
-        1956ca338902ad0500a88e5eae6175e3a6d82d78ddd7e0bada488abba69bd2b0
+    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.40/wtime-aot-v0.18.40-x86_64-unknown-linux-gnu.tar.gz" \
+        24d53501db04fefdfbb860138d99d848a18ccfdfc216cfa1161e7c7efe4f4974
     wtime_bin="$stage/wtime-aot"
     echo "$wtime_bin_sha  $wtime_bin" | sha256sum --check --status
 fi
@@ -73,7 +73,9 @@ for target in "$@"; do
         *) echo "expected encode, frames, decode or absolute .goose path" >&2; exit 2 ;;
     esac
     if [[ "$opt" == -O0 ]]; then use_sliced_crc; fi
+    # Without fixed regions this page budget gives every data stack its own
+    # memory, which runs about twice as slow.
     "$goosew_bin" "$source" --target wasm-direct \
-        --wasm-bundled-host --wasm-memory64 --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
+        --wasm-bundled-host --wasm-memory64 --wasm-fixed-regions --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
     "$wtime_bin" "build/$target.wasm" --backend x64 --guard-pages -o "build/$target.elf"
 done

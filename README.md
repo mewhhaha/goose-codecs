@@ -275,8 +275,8 @@ done
 ## Build and run
 
 On Linux x86-64 use Bash, curl, tar, sha256sum and glibc 2.39+ for the
-build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-24
-and wtime-aot v0.18.48, then caches the archives locally. The first stage
+build tools. [build.sh](build.sh) downloads and verifies goosew v2026.6-25
+and wtime-aot v0.18.52, then caches the archives locally. The first stage
 produces a direct memory64 Wasm file. The second emits a standalone ELF.
 For `-O0` it also sets `CRC_FOLD` to false in a temporary copy of
 [support.goose](src/codecs/support.goose). Set it yourself if you build

@@ -23,14 +23,14 @@ unpack() {
     tar -xzf "$archive" -C "$stage"
 }
 
-pkg=goose-to-wasm-v2026.6-34-linux-x64
+pkg=goose-to-wasm-v2026.6-35-linux-x64
 if [[ -n "${GOOSEW:-}" ]]; then
     goosew_bin="$GOOSEW"
 elif [[ -x "$HOME/.local/opt/$pkg/bin/goosew" ]]; then
     goosew_bin="$HOME/.local/opt/$pkg/bin/goosew"
 else
-    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-34/$pkg.tar.gz" \
-        9abc61139cf2efe3eeb2a1800fade9225e68623037ec4792c837dda31b7f15a9
+    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-35/$pkg.tar.gz" \
+        3031d5fd6b13976c18bf4c27ea1fca973a9f5c173fd15617305a548939081695
     goosew_bin="$stage/$pkg/bin/goosew"
 fi
 wtime_bin_sha=717322b5263079a99b70220665b1c3c9ab478a17f5be992c0f1e738521657932

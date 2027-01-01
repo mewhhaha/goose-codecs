@@ -23,24 +23,24 @@ unpack() {
     tar -xzf "$archive" -C "$stage"
 }
 
-pkg=goose-to-wasm-v2026.6-37-linux-x64
+pkg=goose-to-wasm-v2026.6-38-linux-x64
 if [[ -n "${GOOSEW:-}" ]]; then
     goosew_bin="$GOOSEW"
 elif [[ -x "$HOME/.local/opt/$pkg/bin/goosew" ]]; then
     goosew_bin="$HOME/.local/opt/$pkg/bin/goosew"
 else
-    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-37/$pkg.tar.gz" \
-        20c57ea9def5ac68da7521bdf53628f5366e8768d2f73b4cd551da5e12e79f41
+    unpack "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-38/$pkg.tar.gz" \
+        efbd468fbd2cc6e44edb5dd160ad1f7e76eba443af3b6c393efabb214ffcbb9c
     goosew_bin="$stage/$pkg/bin/goosew"
 fi
-wtime_bin_sha=6c968c3150dc7c48d3ad692ddf937f86ef3f10da6dc699c9b8b80a29d9d9f8c8
+wtime_bin_sha=01cd465f896350a71a0c5c5b2fa2ee850a28995f9fbd3bcea050f37c84e1b941
 if [[ -n "${WTIME_AOT:-}" ]]; then
     wtime_bin="$WTIME_AOT"
-elif [[ -x "$HOME/.local/opt/wtime-v0.18.61/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.61/wtime-aot" | sha256sum --check --status; then
-    wtime_bin="$HOME/.local/opt/wtime-v0.18.61/wtime-aot"
+elif [[ -x "$HOME/.local/opt/wtime-v0.18.64/wtime-aot" ]] && echo "$wtime_bin_sha  $HOME/.local/opt/wtime-v0.18.64/wtime-aot" | sha256sum --check --status; then
+    wtime_bin="$HOME/.local/opt/wtime-v0.18.64/wtime-aot"
 else
-    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.61/wtime-aot-v0.18.61-x86_64-unknown-linux-gnu.tar.gz" \
-        c4983f7d27e3e46e32c82a49d00dee771cc86b3a91c55205e881f4ebd6b85ae9
+    unpack "https://github.com/mewhhaha/wtime/releases/download/v0.18.64/wtime-aot-v0.18.64-x86_64-unknown-linux-gnu.tar.gz" \
+        f6e4558d54bc3c5685dcefefd57b246b3f464a2d158b866e3129b80c4e23aa08
     wtime_bin="$stage/wtime-aot"
     echo "$wtime_bin_sha  $wtime_bin" | sha256sum --check --status
 fi
@@ -76,6 +76,6 @@ for target in "$@"; do
     # Without fixed regions this page budget gives every data stack its own
     # memory, which runs about twice as slow.
     "$goosew_bin" "$source" --target wasm-direct \
-        --wasm-bundled-host --wasm-memory64 --wasm-fixed-regions --wasm-max-pages 65536 "$opt" -o "build/$target.wasm"
+        --wasm-bundled-host --wasm-memory64 --wasm-fixed-regions --wasm-max-pages 262144 "$opt" -o "build/$target.wasm"
     "$wtime_bin" "build/$target.wasm" --backend x64 --guard-pages -o "build/$target.elf"
 done
